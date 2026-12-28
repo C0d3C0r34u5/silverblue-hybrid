@@ -11,6 +11,9 @@ modules:
   files:
   - source: system
     destination: /
+- type: script
+  scripts:
+  - install-opencode.sh
 - type: dnf
   install:
     packages:
