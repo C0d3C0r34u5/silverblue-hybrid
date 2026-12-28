@@ -129,17 +129,26 @@ building, so editing `overlay.yaml` directly in the GitHub web UI works too.
 
 ## Installing / updating on Fedora Silverblue
 
-First switch to the image (unsigned once so the signing policy from the image
-is installed):
+Install stock Fedora Silverblue 45, then run the helper script (twice, with a
+reboot in between):
+
+```bash
+git clone https://github.com/C0d3C0r34u5/silverblue-hybrid.git
+cd silverblue-hybrid
+./scripts/switch-to-hybrid.sh
+```
+
+Pass 1 stages an unsigned switch to the image (which installs the cosign
+signing policy); reboot, run the script again; pass 2 stages the switch with
+`--enforce-container-sigpolicy`; reboot. The script records completion in
+`/var/lib/silverblue-hybrid/signed` and detects the custom image via
+`/etc/silverblue-hybrid`.
+
+Or do the same manually:
 
 ```bash
 sudo bootc switch ghcr.io/c0d3c0r34u5/silverblue-hybrid:latest
 sudo systemctl reboot
-```
-
-Then switch to signature-enforced mode:
-
-```bash
 sudo bootc switch --enforce-container-sigpolicy ghcr.io/c0d3c0r34u5/silverblue-hybrid:latest
 sudo systemctl reboot
 ```

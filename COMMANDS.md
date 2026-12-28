@@ -58,6 +58,16 @@ overlay push "message"                    # commit + push pending changes
 - `list` / `ls`
 - `show` / `cat`
 
+## Installing on a laptop / new machine
+
+```bash
+git clone https://github.com/C0d3C0r34u5/silverblue-hybrid.git
+cd silverblue-hybrid
+./scripts/switch-to-hybrid.sh     # run, reboot, run again, reboot
+```
+
+After that: `sudo bootc upgrade && sudo systemctl reboot` to update.
+
 ## Updating the test VM
 
 ```bash
