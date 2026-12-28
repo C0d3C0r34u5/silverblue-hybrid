@@ -19,22 +19,33 @@ the recipe, commits, and pushes so GitHub Actions rebuilds the image.
 ```bash
 cd ~/Projects/silverblue-hybrid
 
-# Add / remove RPM packages
-./scripts/overlay add rpm htop neovim
-./scripts/overlay remove rpm gnome-maps gnome-weather firefox
+# Search Fedora repos + Flathub for an app/package
+./scripts/overlay search calculator
+./scripts/overlay search flatpak calendar
+./scripts/overlay dnf search neovim
+
+# Add / remove RPM packages (system)
+./scripts/overlay install system htop neovim
+./scripts/overlay remove system gnome-tour
+./scripts/overlay dnf install jq              # same as install system
+./scripts/overlay dnf remove yelp             # same as remove system
 
 # Add / remove Flathub apps (system-wide)
-./scripts/overlay add flatpak org.mozilla.firefox com.github.tchx84.Flatseal
+./scripts/overlay install flatpak org.mozilla.firefox com.github.tchx84.Flatseal
 ./scripts/overlay remove flatpak org.gnome.Eog
+./scripts/overlay flatpak install org.gnome.Weather   # same as install flatpak
+./scripts/overlay flatpak remove org.gnome.Eog        # same as remove flatpak
 
 # Add a COPR repository
-./scripts/overlay add copr atim/starship
+./scripts/overlay install copr atim/starship
 
-# Add files copied into the image root (files/system/... -> /...)
-./scripts/overlay add file ./my.conf /etc/skel/.config/my.conf
+# Copy files into the image root (files/system/... -> /...)
+./scripts/overlay install file ./my.conf /etc/skel/.config/my.conf
+./scripts/overlay remove file /etc/skel/.config/my.conf
 
 # Add a build-time script (files/scripts/<name>)
-./scripts/overlay add script ./setup.sh
+./scripts/overlay install script ./setup.sh
+./scripts/overlay remove script setup.sh
 
 # Inspect / sync / push
 ./scripts/overlay list
@@ -45,9 +56,10 @@ cd ~/Projects/silverblue-hybrid
 ```
 
 `overlay` is also installed at `~/.local/bin/overlay` so it can be run from
-anywhere.
+anywhere. Aliases: `add` = `install`, `uninstall`/`rm` = `remove`,
+`ls` = `list`, `cat` = `show`.
 
-Every mutating command (`add` / `remove`) does all of this automatically:
+Every mutating command (`install` / `remove`) does all of this automatically:
 
 1. edits `overlay.yaml`
 2. regenerates `recipes/recipe.yml`
@@ -57,6 +69,20 @@ Every mutating command (`add` / `remove`) does all of this automatically:
 The push triggers the **bluebuild** GitHub Actions workflow, which builds and
 signs the image and pushes it to GHCR. Use `--no-push` to batch changes
 locally and `./scripts/overlay push` when ready, or `--dry-run` to preview.
+
+Quick reference:
+
+| Command | Effect |
+|---|---|
+| `overlay search <text>` | Search Fedora RPM repos and Flathub |
+| `overlay search rpm <text>` / `overlay dnf search <text>` | Search Fedora RPMs only |
+| `overlay search flatpak <text>` / `overlay flatpak search <text>` | Search Flathub only |
+| `overlay install system <pkg...>` / `overlay dnf install <pkg...>` | Add RPM(s) to `packages.install` |
+| `overlay remove system <pkg...>` / `overlay dnf remove <pkg...>` | Add RPM(s) to `packages.remove` |
+| `overlay install flatpak <id...>` / `overlay flatpak install <id...>` | Add Flatpak(s) to `flatpaks.install` |
+| `overlay remove flatpak <id...>` / `overlay flatpak remove <id...>` | Add Flatpak(s) to `flatpaks.remove` |
+| `overlay list` / `overlay status` | Show current overlay and latest build |
+| `overlay push "message"` | Commit and push pending changes |
 
 ## `overlay.yaml` schema
 

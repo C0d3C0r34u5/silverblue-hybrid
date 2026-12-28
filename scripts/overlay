@@ -5,22 +5,33 @@ Every mutating command edits overlay.yaml, regenerates recipes/recipe.yml,
 commits the change and pushes to GitHub (which triggers the image rebuild),
 unless --no-push is given.  Use --dry-run to preview.
 
-Examples:
-  overlay add rpm htop neovim
-  overlay remove rpm gnome-maps gnome-weather
-  overlay add flatpak org.mozilla.firefox com.github.tchx84.Flatseal
+Common commands:
+  overlay install system htop neovim        # RPM packages (dnf)
+  overlay install flatpak org.mozilla.firefox
+  overlay remove system yelp gnome-tour    # remove RPMs from base image
   overlay remove flatpak org.gnome.Eog
-  overlay add copr atim/starship
-  overlay add file ./my.conf /etc/skel/.config/my.conf
-  overlay add script ./setup.sh
+  overlay dnf install htop                 # same as install system
+  overlay dnf remove gnome-tour            # same as remove system
+  overlay flatpak install com.github.tchx84.Flatseal
+  overlay flatpak remove org.gnome.Eog
+  overlay search calculator                # search Fedora repos + Flathub
+  overlay search flatpak calendar
+  overlay dnf search neovim
+  overlay install copr atim/starship
+  overlay install file ./my.conf /etc/skel/.config/my.conf
+  overlay install script ./setup.sh
   overlay list
+  overlay status
   overlay sync
   overlay push "add apps"
+
+Aliases: add = install, uninstall = rm = remove.
 """
 
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 import subprocess
 import sys
@@ -54,12 +65,11 @@ def load_overlay() -> dict:
     data = yaml.safe_load(OVERLAY.read_text())
     if not isinstance(data, dict):
         sys.exit("overlay.yaml must contain a YAML mapping")
-    # Ensure standard structure/lists exist.
     data.setdefault("version", 1)
     for section in ("packages", "flatpaks"):
         if not isinstance(data.get(section), dict):
             data[section] = {}
-        for key in ("install", "remove") if section == "packages" else ("install", "remove"):
+        for key in ("install", "remove"):
             if data[section].get(key) is None:
                 data[section][key] = []
     for key in ("copr", "repos"):
@@ -174,6 +184,8 @@ def safe_dest(dest: str) -> str:
     return str(rel)
 
 
+# ---------------------------------------------------------------- info commands
+
 def cmd_list(_args) -> None:
     d = load_overlay()
     p, f = d["packages"], d["flatpaks"]
@@ -235,50 +247,135 @@ def cmd_sync(_args) -> None:
         print("Recipe is in sync. Use './scripts/overlay push' to commit and push.")
 
 
-def cmd_add_rpm(args, no_push: bool, dry_run: bool) -> None:
+# ---------------------------------------------------------------- search
+
+def _flatpak_search(query: str) -> None:
+    try:
+        proc = subprocess.run(
+            ["flatpak", "search", "--columns=application,name,description", query],
+            text=True,
+            capture_output=True,
+            timeout=40,
+        )
+    except FileNotFoundError:
+        print("flatpak is not installed")
+        return
+    except subprocess.TimeoutExpired:
+        print("flatpak search timed out")
+        return
+    rows = []
+    for line in proc.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 2 and parts[0].strip():
+            rows.append(parts)
+    if not rows:
+        print("  (no Flatpak apps found)")
+        return
+    for parts in rows[:20]:
+        app = parts[0].strip()
+        name = parts[1].strip() if len(parts) > 1 else ""
+        desc = parts[2].strip() if len(parts) > 2 else ""
+        print(f"  {app:38s} {name}")
+        if desc:
+            print(f"  {'':38s} {desc[:90]}")
+    if len(rows) > 20:
+        print(f"  ... {len(rows) - 20} more")
+    print(f"  Install: overlay install flatpak {rows[0][0].strip()}")
+
+
+def _rpm_search(query: str) -> None:
+    if not shutil.which("dnf"):
+        print("dnf is not installed")
+        return
+    pattern = "*" + "*".join(query.split()) + "*"
+    try:
+        proc = subprocess.run(
+            ["dnf", "repoquery", "--available", "--qf", "%{name}\t%{summary}\n", pattern],
+            text=True,
+            capture_output=True,
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired:
+        print("dnf search timed out")
+        return
+    rows = []
+    for line in proc.stdout.splitlines():
+        if "\t" in line:
+            name, summary = line.split("\t", 1)
+            name, summary = name.strip(), summary.strip()
+            if re.search(r"-(devel|doc|static|debuginfo|debugsource)$", name):
+                continue
+            rows.append((name, summary))
+    # Prefer an exact name match first
+    rows.sort(key=lambda r: (0 if r[0].lower() == query.lower() else 1, r[0]))
+    if not rows:
+        print("  (no RPM packages found)")
+        return
+    for name, summary in rows[:20]:
+        print(f"  {name:32s} {summary[:90]}")
+    if len(rows) > 20:
+        print(f"  ... {len(rows) - 20} more")
+    print(f"  Install: overlay install system {rows[0][0]}")
+
+
+def cmd_search(query: list[str], kind: str = "all") -> None:
+    q = " ".join(query)
+    if kind in ("all", "rpm"):
+        print(f"RPM packages matching {q!r}:")
+        _rpm_search(q)
+    if kind in ("all", "flatpak"):
+        if kind == "all":
+            print()
+        print(f"Flatpak apps matching {q!r}:")
+        _flatpak_search(q)
+
+
+# ---------------------------------------------------------------- mutations
+
+def cmd_add_rpm(items: list[str], no_push: bool, dry_run: bool) -> None:
     d = load_overlay()
-    changed = ensure_unique_add(d["packages"]["install"], d["packages"]["remove"], args.items, "packages")
+    changed = ensure_unique_add(d["packages"]["install"], d["packages"]["remove"], items, "packages")
     if not changed:
         return
     if not dry_run:
         write_overlay(d)
-    publish(f"overlay: add rpm {', '.join(args.items)}", no_push=no_push, dry_run=dry_run)
+    publish(f"overlay: install system {' '.join(items)}", no_push=no_push, dry_run=dry_run)
 
 
-def cmd_remove_rpm(args, no_push: bool, dry_run: bool) -> None:
+def cmd_remove_rpm(items: list[str], no_push: bool, dry_run: bool) -> None:
     d = load_overlay()
-    changed = ensure_unique_remove(d["packages"]["remove"], d["packages"]["install"], args.items, "packages")
+    changed = ensure_unique_remove(d["packages"]["remove"], d["packages"]["install"], items, "packages")
     if not changed:
         return
     if not dry_run:
         write_overlay(d)
-    publish(f"overlay: remove rpm {', '.join(args.items)}", no_push=no_push, dry_run=dry_run)
+    publish(f"overlay: remove system {' '.join(items)}", no_push=no_push, dry_run=dry_run)
 
 
-def cmd_add_flatpak(args, no_push: bool, dry_run: bool) -> None:
+def cmd_add_flatpak(items: list[str], no_push: bool, dry_run: bool) -> None:
     d = load_overlay()
-    changed = ensure_unique_add(d["flatpaks"]["install"], d["flatpaks"]["remove"], args.items, "flatpaks")
+    changed = ensure_unique_add(d["flatpaks"]["install"], d["flatpaks"]["remove"], items, "flatpaks")
     if not changed:
         return
     if not dry_run:
         write_overlay(d)
-    publish(f"overlay: add flatpak {', '.join(args.items)}", no_push=no_push, dry_run=dry_run)
+    publish(f"overlay: install flatpak {' '.join(items)}", no_push=no_push, dry_run=dry_run)
 
 
-def cmd_remove_flatpak(args, no_push: bool, dry_run: bool) -> None:
+def cmd_remove_flatpak(items: list[str], no_push: bool, dry_run: bool) -> None:
     d = load_overlay()
-    changed = ensure_unique_remove(d["flatpaks"]["remove"], d["flatpaks"]["install"], args.items, "flatpaks")
+    changed = ensure_unique_remove(d["flatpaks"]["remove"], d["flatpaks"]["install"], items, "flatpaks")
     if not changed:
         return
     if not dry_run:
         write_overlay(d)
-    publish(f"overlay: remove flatpak {', '.join(args.items)}", no_push=no_push, dry_run=dry_run)
+    publish(f"overlay: remove flatpak {' '.join(items)}", no_push=no_push, dry_run=dry_run)
 
 
-def cmd_add_copr(args, no_push: bool, dry_run: bool) -> None:
+def cmd_add_copr(items: list[str], no_push: bool, dry_run: bool) -> None:
     d = load_overlay()
     changed = False
-    for item in args.items:
+    for item in items:
         if item in d["packages"]["copr"]:
             print(f"{item} already in packages.copr")
         else:
@@ -289,13 +386,13 @@ def cmd_add_copr(args, no_push: bool, dry_run: bool) -> None:
         return
     if not dry_run:
         write_overlay(d)
-    publish(f"overlay: add copr {', '.join(args.items)}", no_push=no_push, dry_run=dry_run)
+    publish(f"overlay: install copr {' '.join(items)}", no_push=no_push, dry_run=dry_run)
 
 
-def cmd_remove_copr(args, no_push: bool, dry_run: bool) -> None:
+def cmd_remove_copr(items: list[str], no_push: bool, dry_run: bool) -> None:
     d = load_overlay()
     changed = False
-    for item in args.items:
+    for item in items:
         if item in d["packages"]["copr"]:
             d["packages"]["copr"].remove(item)
             print(f"Removed {item} from packages.copr")
@@ -306,24 +403,25 @@ def cmd_remove_copr(args, no_push: bool, dry_run: bool) -> None:
         return
     if not dry_run:
         write_overlay(d)
-    publish(f"overlay: remove copr {', '.join(args.items)}", no_push=no_push, dry_run=dry_run)
+    publish(f"overlay: remove copr {' '.join(items)}", no_push=no_push, dry_run=dry_run)
 
 
-def cmd_add_file(args, no_push: bool, dry_run: bool) -> None:
-    src = Path(args.src).expanduser().resolve()
+def cmd_add_file(src_arg: str, dest: str, no_push: bool, dry_run: bool) -> None:
+    src = Path(src_arg).expanduser().resolve()
     if not src.exists():
         sys.exit(f"Source not found: {src}")
-    dest = args.dest
     rel = safe_dest(dest)
     target = FILES_SYSTEM / rel
-    if src.is_dir() or dest.endswith("/"):
-        target = target if src.is_dir() else target / src.name
-        action = "copy directory" if src.is_dir() else "copy file"
+    if src.is_dir():
+        action = "copy directory"
+    elif dest.endswith("/"):
+        target = target / src.name
+        action = "copy file"
     else:
         action = "copy file"
     print(f"{'[dry-run] ' if dry_run else ''}{action}: {src} -> {target.relative_to(ROOT)}")
     if dry_run:
-        publish(f"overlay: add file {src} -> {dest}", no_push=no_push, dry_run=True)
+        publish(f"overlay: install file {src.name} -> {dest}", no_push=no_push, dry_run=True)
         return
     if src.is_dir():
         target.mkdir(parents=True, exist_ok=True)
@@ -331,34 +429,33 @@ def cmd_add_file(args, no_push: bool, dry_run: bool) -> None:
     else:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, target, follow_symlinks=False)
-    publish(f"overlay: add file {src.name} -> {dest}", no_push=no_push, dry_run=dry_run)
+    publish(f"overlay: install file {src.name} -> {dest}", no_push=no_push, dry_run=dry_run)
 
 
-def cmd_remove_file(args, no_push: bool, dry_run: bool) -> None:
-    rel = safe_dest(args.dest)
+def cmd_remove_file(dest: str, no_push: bool, dry_run: bool) -> None:
+    rel = safe_dest(dest)
     target = FILES_SYSTEM / rel
     try:
         target.resolve().relative_to(FILES_SYSTEM.resolve())
     except ValueError:
         sys.exit("Destination escapes files/system")
     if not target.exists():
-        sys.exit(f"Not found in files/system: {args.dest}")
+        sys.exit(f"Not found in files/system: {dest}")
     print(f"{'[dry-run] ' if dry_run else ''}remove file: {target.relative_to(ROOT)}")
     if not dry_run:
         if target.is_dir():
             shutil.rmtree(target)
         else:
             target.unlink()
-        # prune empty parents under files/system
         parent = target.parent
         while parent != FILES_SYSTEM and parent.is_dir() and not any(parent.iterdir()):
             parent.rmdir()
             parent = parent.parent
-    publish(f"overlay: remove file {args.dest}", no_push=no_push, dry_run=dry_run)
+    publish(f"overlay: remove file {dest}", no_push=no_push, dry_run=dry_run)
 
 
-def cmd_add_script(args, no_push: bool, dry_run: bool) -> None:
-    src = Path(args.path).expanduser().resolve()
+def cmd_add_script(path_arg: str, no_push: bool, dry_run: bool) -> None:
+    src = Path(path_arg).expanduser().resolve()
     if not src.is_file():
         sys.exit(f"Script not found: {src}")
     d = load_overlay()
@@ -374,12 +471,11 @@ def cmd_add_script(args, no_push: bool, dry_run: bool) -> None:
             write_overlay(d)
         else:
             print(f"{name} already in scripts")
-    publish(f"overlay: add script {name}", no_push=no_push, dry_run=dry_run)
+    publish(f"overlay: install script {name}", no_push=no_push, dry_run=dry_run)
 
 
-def cmd_remove_script(args, no_push: bool, dry_run: bool) -> None:
+def cmd_remove_script(name: str, no_push: bool, dry_run: bool) -> None:
     d = load_overlay()
-    name = args.name
     if name not in d["scripts"]:
         sys.exit(f"{name} is not in scripts")
     print(f"{'[dry-run] ' if dry_run else ''}remove script: {name}")
@@ -392,24 +488,38 @@ def cmd_remove_script(args, no_push: bool, dry_run: bool) -> None:
     publish(f"overlay: remove script {name}", no_push=no_push, dry_run=dry_run)
 
 
-def cmd_push(args, _no_push: bool, dry_run: bool) -> None:
-    msg = args.message or "overlay: update"
-    publish(msg, no_push=False, dry_run=dry_run)
+def cmd_push(message: str | None, dry_run: bool) -> None:
+    publish(message or "overlay: update", no_push=False, dry_run=dry_run)
 
 
-def main() -> int:
-    argv = sys.argv[1:]
-    no_push = False
-    dry_run = False
-    filtered = []
-    for arg in argv:
-        if arg in ("--no-push", "-n"):
-            no_push = True
-        elif arg == "--dry-run":
-            dry_run = True
-        else:
-            filtered.append(arg)
+# ---------------------------------------------------------------- parser / main
 
+def add_kind_parsers(parent, *, for_remove: bool) -> None:
+    kind = parent.add_subparsers(dest="kind", required=True)
+
+    p = kind.add_parser("system", aliases=["rpm", "dnf", "pkg", "package"], help="RPM packages (dnf)")
+    p.add_argument("items", nargs="+")
+
+    p = kind.add_parser("flatpak", aliases=["app"], help="Flatpak app IDs (Flathub)")
+    p.add_argument("items", nargs="+")
+
+    p = kind.add_parser("copr", help="COPR repositories (owner/repo)")
+    p.add_argument("items", nargs="+")
+
+    if for_remove:
+        p = kind.add_parser("file", help="remove a file/dir from files/system")
+        p.add_argument("dest")
+        p = kind.add_parser("script", help="remove a build-time script")
+        p.add_argument("name")
+    else:
+        p = kind.add_parser("file", help="copy a local file/dir into files/system")
+        p.add_argument("src")
+        p.add_argument("dest")
+        p = kind.add_parser("script", help="add a build-time script from files/scripts")
+        p.add_argument("path")
+
+
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="overlay",
         description=__doc__,
@@ -417,78 +527,125 @@ def main() -> int:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    add = sub.add_parser("add", help="add an item to overlay.yaml")
-    add_kind = add.add_subparsers(dest="kind", required=True)
-    p = add_kind.add_parser("rpm", aliases=["pkg", "package"], help="add RPM package(s)")
-    p.add_argument("items", nargs="+")
-    p = add_kind.add_parser("flatpak", aliases=["app"], help="add Flatpak app ID(s)")
-    p.add_argument("items", nargs="+")
-    p = add_kind.add_parser("copr", help="add COPR repository/repositories")
-    p.add_argument("items", nargs="+")
-    p = add_kind.add_parser("file", help="copy a local file/dir into files/system")
-    p.add_argument("src")
-    p.add_argument("dest")
-    p = add_kind.add_parser("script", help="add a build-time script from files/scripts")
-    p.add_argument("path")
+    p = sub.add_parser("install", aliases=["add"], help="add apps/files/scripts to the image")
+    add_kind_parsers(p, for_remove=False)
 
-    rem = sub.add_parser("remove", help="remove an item from overlay.yaml")
-    rem_kind = rem.add_subparsers(dest="kind", required=True)
-    p = rem_kind.add_parser("rpm", aliases=["pkg", "package"], help="remove RPM package(s)")
-    p.add_argument("items", nargs="+")
-    p = rem_kind.add_parser("flatpak", aliases=["app"], help="remove Flatpak app ID(s)")
-    p.add_argument("items", nargs="+")
-    p = rem_kind.add_parser("copr", help="remove COPR repository/repositories")
-    p.add_argument("items", nargs="+")
-    p = rem_kind.add_parser("file", help="remove a file/dir from files/system")
-    p.add_argument("dest")
-    p = rem_kind.add_parser("script", help="remove a build-time script")
-    p.add_argument("name")
+    p = sub.add_parser("remove", aliases=["uninstall", "rm"], help="remove apps/files/scripts from the image")
+    add_kind_parsers(p, for_remove=True)
 
-    sub.add_parser("list", help="list overlay contents")
-    sub.add_parser("show", help="print overlay.yaml")
-    sub.add_parser("status", help="overlay, recipe and git/workflow status")
+    # dnf shortcuts
+    p = sub.add_parser("dnf", help="RPM package commands")
+    dsub = p.add_subparsers(dest="dnf_cmd", required=True)
+    dsub.add_parser("install", help="install RPM package(s) into the image").add_argument("items", nargs="+")
+    dsub.add_parser("remove", help="remove RPM package(s) from the image").add_argument("items", nargs="+")
+    dsub.add_parser("search", help="search Fedora repositories").add_argument("query", nargs="+")
+
+    # flatpak shortcuts
+    p = sub.add_parser("flatpak", help="Flatpak app commands")
+    fsub = p.add_subparsers(dest="flatpak_cmd", required=True)
+    fsub.add_parser("install", help="install Flatpak app(s) system-wide").add_argument("items", nargs="+")
+    fsub.add_parser("remove", help="remove Flatpak app(s) from the image").add_argument("items", nargs="+")
+    fsub.add_parser("search", help="search Flathub").add_argument("query", nargs="+")
+
+    p = sub.add_parser("search", help="search Fedora RPM repos and Flathub")
+    p.add_argument("query", nargs="+", help="search text; optionally start with 'rpm' or 'flatpak'")
+
+    sub.add_parser("list", aliases=["ls"], help="list overlay contents")
+    sub.add_parser("show", aliases=["cat"], help="print overlay.yaml")
+    sub.add_parser("status", help="overlay, recipe, git and workflow status")
     sub.add_parser("sync", help="regenerate recipes/recipe.yml from overlay.yaml")
-    p = sub.add_parser("push", help="commit current changes and push to GitHub")
+    p = sub.add_parser("push", help="commit changes and push to GitHub")
     p.add_argument("message", nargs="?", default=None)
+    return parser
 
+
+def main() -> int:
+    argv = sys.argv[1:]
+    no_push = False
+    dry_run = False
+    filtered: list[str] = []
+    for arg in argv:
+        if arg in ("--no-push", "-n"):
+            no_push = True
+        elif arg == "--dry-run":
+            dry_run = True
+        elif arg in ("-h", "--help") and not filtered:
+            filtered.append(arg)
+        else:
+            filtered.append(arg)
+
+    parser = build_parser()
     args = parser.parse_args(filtered)
-    args.no_push = no_push
-    args.dry_run = dry_run
+    cmd = args.command
 
-    if args.command == "list":
+    if cmd in ("list", "ls"):
         cmd_list(args)
-    elif args.command == "show":
+    elif cmd in ("show", "cat"):
         cmd_show(args)
-    elif args.command == "status":
+    elif cmd == "status":
         cmd_status(args)
-    elif args.command == "sync":
+    elif cmd == "sync":
         cmd_sync(args)
-    elif args.command == "push":
-        cmd_push(args, no_push, dry_run)
-    elif args.command == "add":
+    elif cmd == "push":
+        cmd_push(args.message, dry_run)
+
+    elif cmd in ("install", "add"):
         k = args.kind
-        if k in ("rpm", "pkg", "package"):
-            cmd_add_rpm(args, no_push, dry_run)
+        if k in ("system", "rpm", "dnf", "pkg", "package"):
+            cmd_add_rpm(args.items, no_push, dry_run)
         elif k in ("flatpak", "app"):
-            cmd_add_flatpak(args, no_push, dry_run)
+            cmd_add_flatpak(args.items, no_push, dry_run)
         elif k == "copr":
-            cmd_add_copr(args, no_push, dry_run)
+            cmd_add_copr(args.items, no_push, dry_run)
         elif k == "file":
-            cmd_add_file(args, no_push, dry_run)
+            cmd_add_file(args.src, args.dest, no_push, dry_run)
         elif k == "script":
-            cmd_add_script(args, no_push, dry_run)
-    elif args.command == "remove":
+            cmd_add_script(args.path, no_push, dry_run)
+
+    elif cmd in ("remove", "uninstall", "rm"):
         k = args.kind
-        if k in ("rpm", "pkg", "package"):
-            cmd_remove_rpm(args, no_push, dry_run)
+        if k in ("system", "rpm", "dnf", "pkg", "package"):
+            cmd_remove_rpm(args.items, no_push, dry_run)
         elif k in ("flatpak", "app"):
-            cmd_remove_flatpak(args, no_push, dry_run)
+            cmd_remove_flatpak(args.items, no_push, dry_run)
         elif k == "copr":
-            cmd_remove_copr(args, no_push, dry_run)
+            cmd_remove_copr(args.items, no_push, dry_run)
         elif k == "file":
-            cmd_remove_file(args, no_push, dry_run)
+            cmd_remove_file(args.dest, no_push, dry_run)
         elif k == "script":
-            cmd_remove_script(args, no_push, dry_run)
+            cmd_remove_script(args.name, no_push, dry_run)
+
+    elif cmd == "dnf":
+        sc = args.dnf_cmd
+        if sc == "install":
+            cmd_add_rpm(args.items, no_push, dry_run)
+        elif sc == "remove":
+            cmd_remove_rpm(args.items, no_push, dry_run)
+        elif sc == "search":
+            cmd_search(args.query, "rpm")
+
+    elif cmd == "flatpak":
+        sc = args.flatpak_cmd
+        if sc == "install":
+            cmd_add_flatpak(args.items, no_push, dry_run)
+        elif sc == "remove":
+            cmd_remove_flatpak(args.items, no_push, dry_run)
+        elif sc == "search":
+            cmd_search(args.query, "flatpak")
+
+    elif cmd == "search":
+        query = list(args.query)
+        kind = "all"
+        if query and query[0] in ("rpm", "dnf", "system"):
+            kind = "rpm"
+            query = query[1:]
+        elif query and query[0] in ("flatpak", "app"):
+            kind = "flatpak"
+            query = query[1:]
+        if not query:
+            parser.error("search needs a query")
+        cmd_search(query, kind)
+
     return 0
 
 
