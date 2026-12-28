@@ -132,6 +132,33 @@ Verify the image signature:
 cosign verify --key cosign.pub ghcr.io/c0d3c0r34u5/silverblue-hybrid:latest
 ```
 
+## Test VM (KVM / virt-manager)
+
+A libvirt test VM can be generated from the published image without
+installing stock Silverblue first:
+
+```bash
+# 1. Convert the OCI image to a qcow2 disk with bootc-image-builder
+#    (uses rootful podman, output: vm/output/qcow2/disk.qcow2)
+./scripts/build-vm.sh
+
+# 2. Create the libvirt VM (qemu:///system) from the qcow2
+./scripts/create-vm.sh          # defines and leaves it stopped
+START=1 ./scripts/create-vm.sh  # or start it immediately
+
+# 3. Start / open the console
+virsh -c qemu:///system start silverblue-hybrid
+virt-viewer -c qemu:///system silverblue-hybrid
+```
+
+VM login: `brett` / `silverblue` (set in `vm/config.toml`; change it before
+using the disk outside local testing). Defaults: 4 GiB RAM, 4 vCPUs, UEFI,
+virtio disk/network, SPICE display.
+
+`build-vm.sh` requires `bootc-image-builder` and pulls the image with rootful
+podman. `vm/output/` and `*.qcow2` are gitignored. The VM has the default
+libvirt network; it can run `sudo bootc upgrade` to test new GitHub builds.
+
 ## Signing
 
 The image is signed with cosign by the BlueBuild GitHub Action. The public
@@ -151,6 +178,9 @@ scripts/overlay                  # CLI to edit overlay.yaml, commit and push
 scripts/generate_recipe.py       # overlay.yaml -> recipes/recipe.yml
 files/system/                    # files copied to / in the image
 files/scripts/                   # build-time scripts
+vm/config.toml                   # bootc-image-builder VM user/password config
+scripts/build-vm.sh              # OCI image -> qcow2 via bootc-image-builder
+scripts/create-vm.sh             # define/start the libvirt test VM
 cosign.pub                       # cosign public verification key
 .github/workflows/build.yml      # BlueBuild GitHub Actions workflow
 ```

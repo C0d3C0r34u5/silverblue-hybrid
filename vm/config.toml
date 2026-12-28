@@ -1,0 +1,6 @@
+# bootc-image-builder customisations for the test VM.
+# Change the password before using this image outside a local test VM.
+[[customizations.user]]
+name = "brett"
+password = "silverblue"
+groups = ["wheel"]
