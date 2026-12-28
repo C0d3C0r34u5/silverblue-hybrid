@@ -12,6 +12,16 @@ modules:
   - source: system
     destination: /
 - type: dnf
+  install:
+    packages:
+    - neovim
+    - gh
+    - distrobox
+    - ripgrep
+    - fd-find
+    - gcc
+    - make
+    - git
   remove:
     packages:
     - yelp
