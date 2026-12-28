@@ -17,4 +17,12 @@ modules:
     - yelp
     - gnome-tour
     - gnome-system-monitor
+- type: default-flatpaks@v1
+  notify: true
+  system:
+    repo-url: https://dl.flathub.org/repo/flathub.flatpakrepo
+    repo-name: flathub
+    repo-title: Flathub (system-wide)
+    install:
+    - io.missioncenter.MissionCenter
 - type: signing

@@ -16,7 +16,8 @@ packages:
   copr: []
   repos: []
 flatpaks:
-  install: []
+  install:
+  - io.missioncenter.MissionCenter
   remove: []
 files:
 - source: system
