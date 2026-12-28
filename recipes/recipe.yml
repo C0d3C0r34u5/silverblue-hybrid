@@ -11,4 +11,10 @@ modules:
   files:
   - source: system
     destination: /
+- type: dnf
+  remove:
+    packages:
+    - yelp
+    - gnome-tour
+    - gnome-system-monitor
 - type: signing

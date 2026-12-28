@@ -1,34 +1,24 @@
 # Declarative overlay for the custom Fedora Silverblue image.
 # Managed by scripts/overlay (or edit directly, then run scripts/overlay sync).
 version: 1
-
 image:
   name: silverblue-hybrid
   description: Custom Fedora Silverblue hybrid image
-
 base:
   image: quay.io/fedora-ostree-desktops/silverblue
   version: '45'
-
 packages:
-  # RPM packages added to the image
   install: []
-  # RPM packages removed from the base image
-  remove: []
-  # COPR repositories (owner/repo)
+  remove:
+  - yelp
+  - gnome-tour
+  - gnome-system-monitor
   copr: []
-  # Extra repo files (URLs or files/dnf/*.repo)
   repos: []
-
 flatpaks:
-  # Flatpak app IDs installed system-wide from Flathub
   install: []
-  # Flatpak app IDs removed from the base image
   remove: []
-
 files:
-  # files/<source>/* is copied into <destination> in the image
-  - source: system
-    destination: /
-
+- source: system
+  destination: /
 scripts: []
