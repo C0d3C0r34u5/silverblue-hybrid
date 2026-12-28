@@ -17,6 +17,9 @@ packages:
   - gcc
   - make
   - git
+  - gnome-calculator
+  - gnome-calendar
+  - gnome-weather
   remove:
   - yelp
   - gnome-tour
@@ -26,9 +29,6 @@ packages:
 flatpaks:
   install:
   - io.missioncenter.MissionCenter
-  - org.gnome.Calculator
-  - org.gnome.Calendar
-  - org.gnome.Weather
   remove: []
 files:
 - source: system

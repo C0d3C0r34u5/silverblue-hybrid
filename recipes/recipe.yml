@@ -25,6 +25,9 @@ modules:
     - gcc
     - make
     - git
+    - gnome-calculator
+    - gnome-calendar
+    - gnome-weather
   remove:
     packages:
     - yelp
@@ -38,7 +41,4 @@ modules:
     repo-title: Flathub (system-wide)
     install:
     - io.missioncenter.MissionCenter
-    - org.gnome.Calculator
-    - org.gnome.Calendar
-    - org.gnome.Weather
 - type: signing
