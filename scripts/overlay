@@ -1,0 +1,496 @@
+#!/usr/bin/env python3
+"""overlay -- manage overlay.yaml for the silverblue-hybrid BlueBuild image.
+
+Every mutating command edits overlay.yaml, regenerates recipes/recipe.yml,
+commits the change and pushes to GitHub (which triggers the image rebuild),
+unless --no-push is given.  Use --dry-run to preview.
+
+Examples:
+  overlay add rpm htop neovim
+  overlay remove rpm gnome-maps gnome-weather
+  overlay add flatpak org.mozilla.firefox com.github.tchx84.Flatseal
+  overlay remove flatpak org.gnome.Eog
+  overlay add copr atim/starship
+  overlay add file ./my.conf /etc/skel/.config/my.conf
+  overlay add script ./setup.sh
+  overlay list
+  overlay sync
+  overlay push "add apps"
+"""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+OVERLAY = ROOT / "overlay.yaml"
+RECIPE = ROOT / "recipes" / "recipe.yml"
+FILES_SYSTEM = ROOT / "files" / "system"
+FILES_SCRIPTS = ROOT / "files" / "scripts"
+GENERATOR = ROOT / "scripts" / "generate_recipe.py"
+
+OVERLAY_HEADER = """# Declarative overlay for the custom Fedora Silverblue image.
+# Managed by scripts/overlay (or edit directly, then run scripts/overlay sync).
+"""
+
+
+def run(cmd: list[str], *, check: bool = True, capture: bool = False) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, cwd=ROOT, text=True, check=check, capture_output=capture)
+
+
+def git(*args: str, check: bool = True, capture: bool = False) -> subprocess.CompletedProcess:
+    return run(["git", *args], check=check, capture=capture)
+
+
+def load_overlay() -> dict:
+    if not OVERLAY.is_file():
+        sys.exit(f"overlay.yaml not found in {ROOT}")
+    data = yaml.safe_load(OVERLAY.read_text())
+    if not isinstance(data, dict):
+        sys.exit("overlay.yaml must contain a YAML mapping")
+    # Ensure standard structure/lists exist.
+    data.setdefault("version", 1)
+    for section in ("packages", "flatpaks"):
+        if not isinstance(data.get(section), dict):
+            data[section] = {}
+        for key in ("install", "remove") if section == "packages" else ("install", "remove"):
+            if data[section].get(key) is None:
+                data[section][key] = []
+    for key in ("copr", "repos"):
+        if data["packages"].get(key) is None:
+            data["packages"][key] = []
+    if data.get("files") is None:
+        data["files"] = [{"source": "system", "destination": "/"}]
+    if data.get("scripts") is None:
+        data["scripts"] = []
+    return data
+
+
+def write_overlay(data: dict) -> None:
+    body = yaml.safe_dump(
+        data,
+        sort_keys=False,
+        default_flow_style=False,
+        allow_unicode=True,
+        width=100,
+    )
+    OVERLAY.write_text(OVERLAY_HEADER + body)
+
+
+def generate_recipe() -> None:
+    run([sys.executable, str(GENERATOR)])
+
+
+def repo_web_url() -> str:
+    try:
+        url = git("remote", "get-url", "origin", check=False, capture=True).stdout.strip()
+    except Exception:
+        return ""
+    if url.startswith("git@github.com:"):
+        url = "https://github.com/" + url.split(":", 1)[1]
+    if url.endswith(".git"):
+        url = url[:-4]
+    return url
+
+
+def publish(message: str, *, no_push: bool, dry_run: bool) -> None:
+    if dry_run:
+        print(f"[dry-run] would commit and {'push' if not no_push else 'not push'}: {message}")
+        return
+    generate_recipe()
+    git("add", "-A")
+    staged = git("diff", "--cached", "--quiet", check=False)
+    if staged.returncode != 0:
+        git("commit", "-m", message)
+        print(f"Committed: {message}")
+    else:
+        print("No changes to commit.")
+    if no_push:
+        print("Not pushing (--no-push).")
+        return
+    result = git("push", "origin", "HEAD", check=False, capture=True)
+    if result.returncode != 0:
+        print(result.stdout)
+        print(result.stderr, file=sys.stderr)
+        sys.exit(result.returncode)
+    print("Pushed to GitHub.")
+    url = repo_web_url()
+    if url:
+        print(f"Actions: {url}/actions")
+        print("The image build is now running; update with: sudo bootc upgrade")
+
+
+def ensure_unique_add(target: list, opposite: list, items: list[str], what: str) -> bool:
+    changed = False
+    for item in items:
+        item = item.strip()
+        if not item:
+            continue
+        if item in opposite:
+            opposite.remove(item)
+            print(f"Removed {item} from {what}.remove")
+            changed = True
+        if item not in target:
+            target.append(item)
+            print(f"Added {item} to {what}.install")
+            changed = True
+        else:
+            print(f"{item} already in {what}.install")
+    return changed
+
+
+def ensure_unique_remove(target: list, opposite: list, items: list[str], what: str) -> bool:
+    changed = False
+    for item in items:
+        item = item.strip()
+        if not item:
+            continue
+        if item in opposite:
+            opposite.remove(item)
+            print(f"Removed {item} from {what}.install")
+            changed = True
+        if item not in target:
+            target.append(item)
+            print(f"Added {item} to {what}.remove")
+            changed = True
+        else:
+            print(f"{item} already in {what}.remove")
+    return changed
+
+
+def safe_dest(dest: str) -> str:
+    dest = dest.strip()
+    if not dest.startswith("/"):
+        sys.exit("Destination must be an absolute path inside the image, e.g. /etc/foo.conf")
+    rel = Path(dest.lstrip("/"))
+    if any(part == ".." for part in rel.parts):
+        sys.exit("Destination must not contain '..'")
+    return str(rel)
+
+
+def cmd_list(_args) -> None:
+    d = load_overlay()
+    p, f = d["packages"], d["flatpaks"]
+
+    def show(title: str, items: list) -> None:
+        print(f"{title}:")
+        if not items:
+            print("  (none)")
+        for item in items:
+            print(f"  - {item}")
+
+    print(f"Image: {d.get('image', {}).get('name')}")
+    print(f"Base:  {d.get('base', {}).get('image')}:{d.get('base', {}).get('version')}")
+    show("RPM install", p["install"])
+    show("RPM remove", p["remove"])
+    show("COPR", p["copr"])
+    show("Extra repos", p["repos"])
+    show("Flatpak install", f["install"])
+    show("Flatpak remove", f["remove"])
+    show("Scripts", d["scripts"])
+    print("Files module:", d["files"])
+
+
+def cmd_show(_args) -> None:
+    print(OVERLAY.read_text(), end="")
+
+
+def cmd_status(_args) -> None:
+    cmd_list(_args)
+    print()
+    check = subprocess.run([sys.executable, str(GENERATOR), "--check"], cwd=ROOT, text=True)
+    print(f"Recipe sync: {'ok' if check.returncode == 0 else 'OUT OF SYNC'}")
+    branch = git("rev-parse", "--abbrev-ref", "HEAD", check=False, capture=True).stdout.strip()
+    commit = git("log", "-1", "--oneline", check=False, capture=True).stdout.strip()
+    dirty = git("status", "--porcelain", check=False, capture=True).stdout.strip()
+    print(f"Git branch: {branch or '?'} | last commit: {commit or '(none)'}")
+    print(f"Working tree: {'dirty' if dirty else 'clean'}")
+    url = repo_web_url()
+    if url:
+        print(f"Repo: {url}")
+        if shutil.which("gh"):
+            r = run(
+                [
+                    "gh", "run", "list", "--repo", url.replace("https://github.com/", ""),
+                    "--limit", "1", "--json", "status,conclusion,displayTitle,url,createdAt",
+                    "--jq", '.[0] | "\\(.status) \\(.conclusion // "") - \\(.displayTitle) - \\(.url)"',
+                ],
+                check=False,
+                capture=True,
+            )
+            if r.returncode == 0 and r.stdout.strip():
+                print(f"Latest workflow run: {r.stdout.strip()}")
+
+
+def cmd_sync(_args) -> None:
+    generate_recipe()
+    check = subprocess.run([sys.executable, str(GENERATOR), "--check"], cwd=ROOT, text=True)
+    if check.returncode == 0:
+        print("Recipe is in sync. Use './scripts/overlay push' to commit and push.")
+
+
+def cmd_add_rpm(args, no_push: bool, dry_run: bool) -> None:
+    d = load_overlay()
+    changed = ensure_unique_add(d["packages"]["install"], d["packages"]["remove"], args.items, "packages")
+    if not changed:
+        return
+    if not dry_run:
+        write_overlay(d)
+    publish(f"overlay: add rpm {', '.join(args.items)}", no_push=no_push, dry_run=dry_run)
+
+
+def cmd_remove_rpm(args, no_push: bool, dry_run: bool) -> None:
+    d = load_overlay()
+    changed = ensure_unique_remove(d["packages"]["remove"], d["packages"]["install"], args.items, "packages")
+    if not changed:
+        return
+    if not dry_run:
+        write_overlay(d)
+    publish(f"overlay: remove rpm {', '.join(args.items)}", no_push=no_push, dry_run=dry_run)
+
+
+def cmd_add_flatpak(args, no_push: bool, dry_run: bool) -> None:
+    d = load_overlay()
+    changed = ensure_unique_add(d["flatpaks"]["install"], d["flatpaks"]["remove"], args.items, "flatpaks")
+    if not changed:
+        return
+    if not dry_run:
+        write_overlay(d)
+    publish(f"overlay: add flatpak {', '.join(args.items)}", no_push=no_push, dry_run=dry_run)
+
+
+def cmd_remove_flatpak(args, no_push: bool, dry_run: bool) -> None:
+    d = load_overlay()
+    changed = ensure_unique_remove(d["flatpaks"]["remove"], d["flatpaks"]["install"], args.items, "flatpaks")
+    if not changed:
+        return
+    if not dry_run:
+        write_overlay(d)
+    publish(f"overlay: remove flatpak {', '.join(args.items)}", no_push=no_push, dry_run=dry_run)
+
+
+def cmd_add_copr(args, no_push: bool, dry_run: bool) -> None:
+    d = load_overlay()
+    changed = False
+    for item in args.items:
+        if item in d["packages"]["copr"]:
+            print(f"{item} already in packages.copr")
+        else:
+            d["packages"]["copr"].append(item)
+            print(f"Added {item} to packages.copr")
+            changed = True
+    if not changed:
+        return
+    if not dry_run:
+        write_overlay(d)
+    publish(f"overlay: add copr {', '.join(args.items)}", no_push=no_push, dry_run=dry_run)
+
+
+def cmd_remove_copr(args, no_push: bool, dry_run: bool) -> None:
+    d = load_overlay()
+    changed = False
+    for item in args.items:
+        if item in d["packages"]["copr"]:
+            d["packages"]["copr"].remove(item)
+            print(f"Removed {item} from packages.copr")
+            changed = True
+        else:
+            print(f"{item} not in packages.copr")
+    if not changed:
+        return
+    if not dry_run:
+        write_overlay(d)
+    publish(f"overlay: remove copr {', '.join(args.items)}", no_push=no_push, dry_run=dry_run)
+
+
+def cmd_add_file(args, no_push: bool, dry_run: bool) -> None:
+    src = Path(args.src).expanduser().resolve()
+    if not src.exists():
+        sys.exit(f"Source not found: {src}")
+    dest = args.dest
+    rel = safe_dest(dest)
+    target = FILES_SYSTEM / rel
+    if src.is_dir() or dest.endswith("/"):
+        target = target if src.is_dir() else target / src.name
+        action = "copy directory" if src.is_dir() else "copy file"
+    else:
+        action = "copy file"
+    print(f"{'[dry-run] ' if dry_run else ''}{action}: {src} -> {target.relative_to(ROOT)}")
+    if dry_run:
+        publish(f"overlay: add file {src} -> {dest}", no_push=no_push, dry_run=True)
+        return
+    if src.is_dir():
+        target.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(src, target, dirs_exist_ok=True, symlinks=True)
+    else:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, target, follow_symlinks=False)
+    publish(f"overlay: add file {src.name} -> {dest}", no_push=no_push, dry_run=dry_run)
+
+
+def cmd_remove_file(args, no_push: bool, dry_run: bool) -> None:
+    rel = safe_dest(args.dest)
+    target = FILES_SYSTEM / rel
+    try:
+        target.resolve().relative_to(FILES_SYSTEM.resolve())
+    except ValueError:
+        sys.exit("Destination escapes files/system")
+    if not target.exists():
+        sys.exit(f"Not found in files/system: {args.dest}")
+    print(f"{'[dry-run] ' if dry_run else ''}remove file: {target.relative_to(ROOT)}")
+    if not dry_run:
+        if target.is_dir():
+            shutil.rmtree(target)
+        else:
+            target.unlink()
+        # prune empty parents under files/system
+        parent = target.parent
+        while parent != FILES_SYSTEM and parent.is_dir() and not any(parent.iterdir()):
+            parent.rmdir()
+            parent = parent.parent
+    publish(f"overlay: remove file {args.dest}", no_push=no_push, dry_run=dry_run)
+
+
+def cmd_add_script(args, no_push: bool, dry_run: bool) -> None:
+    src = Path(args.path).expanduser().resolve()
+    if not src.is_file():
+        sys.exit(f"Script not found: {src}")
+    d = load_overlay()
+    name = src.name
+    target = FILES_SCRIPTS / name
+    print(f"{'[dry-run] ' if dry_run else ''}copy script: {src} -> {target.relative_to(ROOT)}")
+    if not dry_run:
+        FILES_SCRIPTS.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, target)
+        target.chmod(0o755)
+        if name not in d["scripts"]:
+            d["scripts"].append(name)
+            write_overlay(d)
+        else:
+            print(f"{name} already in scripts")
+    publish(f"overlay: add script {name}", no_push=no_push, dry_run=dry_run)
+
+
+def cmd_remove_script(args, no_push: bool, dry_run: bool) -> None:
+    d = load_overlay()
+    name = args.name
+    if name not in d["scripts"]:
+        sys.exit(f"{name} is not in scripts")
+    print(f"{'[dry-run] ' if dry_run else ''}remove script: {name}")
+    if not dry_run:
+        d["scripts"].remove(name)
+        write_overlay(d)
+        target = FILES_SCRIPTS / name
+        if target.exists():
+            target.unlink()
+    publish(f"overlay: remove script {name}", no_push=no_push, dry_run=dry_run)
+
+
+def cmd_push(args, _no_push: bool, dry_run: bool) -> None:
+    msg = args.message or "overlay: update"
+    publish(msg, no_push=False, dry_run=dry_run)
+
+
+def main() -> int:
+    argv = sys.argv[1:]
+    no_push = False
+    dry_run = False
+    filtered = []
+    for arg in argv:
+        if arg in ("--no-push", "-n"):
+            no_push = True
+        elif arg == "--dry-run":
+            dry_run = True
+        else:
+            filtered.append(arg)
+
+    parser = argparse.ArgumentParser(
+        prog="overlay",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    add = sub.add_parser("add", help="add an item to overlay.yaml")
+    add_kind = add.add_subparsers(dest="kind", required=True)
+    p = add_kind.add_parser("rpm", aliases=["pkg", "package"], help="add RPM package(s)")
+    p.add_argument("items", nargs="+")
+    p = add_kind.add_parser("flatpak", aliases=["app"], help="add Flatpak app ID(s)")
+    p.add_argument("items", nargs="+")
+    p = add_kind.add_parser("copr", help="add COPR repository/repositories")
+    p.add_argument("items", nargs="+")
+    p = add_kind.add_parser("file", help="copy a local file/dir into files/system")
+    p.add_argument("src")
+    p.add_argument("dest")
+    p = add_kind.add_parser("script", help="add a build-time script from files/scripts")
+    p.add_argument("path")
+
+    rem = sub.add_parser("remove", help="remove an item from overlay.yaml")
+    rem_kind = rem.add_subparsers(dest="kind", required=True)
+    p = rem_kind.add_parser("rpm", aliases=["pkg", "package"], help="remove RPM package(s)")
+    p.add_argument("items", nargs="+")
+    p = rem_kind.add_parser("flatpak", aliases=["app"], help="remove Flatpak app ID(s)")
+    p.add_argument("items", nargs="+")
+    p = rem_kind.add_parser("copr", help="remove COPR repository/repositories")
+    p.add_argument("items", nargs="+")
+    p = rem_kind.add_parser("file", help="remove a file/dir from files/system")
+    p.add_argument("dest")
+    p = rem_kind.add_parser("script", help="remove a build-time script")
+    p.add_argument("name")
+
+    sub.add_parser("list", help="list overlay contents")
+    sub.add_parser("show", help="print overlay.yaml")
+    sub.add_parser("status", help="overlay, recipe and git/workflow status")
+    sub.add_parser("sync", help="regenerate recipes/recipe.yml from overlay.yaml")
+    p = sub.add_parser("push", help="commit current changes and push to GitHub")
+    p.add_argument("message", nargs="?", default=None)
+
+    args = parser.parse_args(filtered)
+    args.no_push = no_push
+    args.dry_run = dry_run
+
+    if args.command == "list":
+        cmd_list(args)
+    elif args.command == "show":
+        cmd_show(args)
+    elif args.command == "status":
+        cmd_status(args)
+    elif args.command == "sync":
+        cmd_sync(args)
+    elif args.command == "push":
+        cmd_push(args, no_push, dry_run)
+    elif args.command == "add":
+        k = args.kind
+        if k in ("rpm", "pkg", "package"):
+            cmd_add_rpm(args, no_push, dry_run)
+        elif k in ("flatpak", "app"):
+            cmd_add_flatpak(args, no_push, dry_run)
+        elif k == "copr":
+            cmd_add_copr(args, no_push, dry_run)
+        elif k == "file":
+            cmd_add_file(args, no_push, dry_run)
+        elif k == "script":
+            cmd_add_script(args, no_push, dry_run)
+    elif args.command == "remove":
+        k = args.kind
+        if k in ("rpm", "pkg", "package"):
+            cmd_remove_rpm(args, no_push, dry_run)
+        elif k in ("flatpak", "app"):
+            cmd_remove_flatpak(args, no_push, dry_run)
+        elif k == "copr":
+            cmd_remove_copr(args, no_push, dry_run)
+        elif k == "file":
+            cmd_remove_file(args, no_push, dry_run)
+        elif k == "script":
+            cmd_remove_script(args, no_push, dry_run)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

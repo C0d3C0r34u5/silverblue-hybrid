@@ -1,0 +1,58 @@
+name: bluebuild
+
+on:
+  schedule:
+    - cron: "00 06 * * *" # daily rebuild to pick up base image and package updates
+  push:
+    branches: [main]
+    paths:
+      - "overlay.yaml"
+      - "recipes/**"
+      - "files/**"
+      - "scripts/generate_recipe.py"
+      - ".github/workflows/build.yml"
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  bluebuild:
+    name: Build Custom Image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        recipe:
+          - recipe.yml
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Install PyYAML
+        run: python3 -m pip install --quiet pyyaml
+
+      - name: Generate BlueBuild recipe from overlay.yaml
+        run: python3 scripts/generate_recipe.py
+
+      - name: Build Custom Image
+        uses: blue-build/github-action@v1.13
+        with:
+          recipe: ${{ matrix.recipe }}
+          cosign_private_key: ${{ secrets.SIGNING_SECRET }}
+          registry_token: ${{ github.token }}
+          registry_namespace: c0d3c0r34u5
+          pr_event_number: ${{ github.event.number }}
+          skip_checkout: true
+          maximize_build_space: true
