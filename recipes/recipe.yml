@@ -25,4 +25,7 @@ modules:
     repo-title: Flathub (system-wide)
     install:
     - io.missioncenter.MissionCenter
+    - org.gnome.Calculator
+    - org.gnome.Calendar
+    - org.gnome.Weather
 - type: signing
