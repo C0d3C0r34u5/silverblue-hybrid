@@ -305,17 +305,19 @@ User laptop: **Ryzen AI 9 365 / Radeon 880M (RDNA 3.5, Strix Point)**.
   `QT_WAYLAND_DECORATION=qadwaitadecorations` in
   `/etc/environment.d/90-theme-sync.conf`, `/etc/profile.d/90-qt-theme.sh`,
   and `/etc/flatpak/overrides/global`.
-- Flatpak light/dark: `theme-sync` writes the user Flatpak override
-  `QT_STYLE_OVERRIDE=Adwaita-Dark` (dark) / `Adwaita` (light) for Qt apps.
-  Bitwarden (`com.bitwarden.desktop`) has a static system Flatpak override at
-  `/etc/flatpak/overrides/com.bitwarden.desktop` with
-  `[Environment] DISPLAY_MODE=WAYLAND`. Bitwarden's Flatpak wrapper defaults
-  to X11 when both X11/Wayland sockets exist, and under X11 Electron's native
-  menu bar stays light regardless of GTK theme env overrides; forcing Wayland
-  makes the menu bar follow system light/dark (via portal) with the rest of
-  the app. If Bitwarden ever crashes at startup on Wayland (Electron 39
-  hardware-acceleration bug mentioned in the Flathub wrapper), remove that
-  override file and rebuild.
+- Flatpak light/dark: `theme-sync` writes user Flatpak overrides:
+  `QT_STYLE_OVERRIDE=Adwaita-Dark` (dark) / `Adwaita` (light) for Qt apps, and
+  `flatpak override --user --env=DISPLAY_MODE=WAYLAND com.bitwarden.desktop`.
+  Bitwarden's Flatpak wrapper defaults to X11 when both X11/Wayland sockets
+  exist; under X11 Electron's native menu bar stays light regardless of GTK
+  theme/`GTK_THEME` env overrides, while forcing Wayland makes the menu bar
+  follow system light/dark (via portal) with the rest of the app. Note:
+  static files under `/etc/flatpak/overrides/` were not read by Flatpak here;
+  use `flatpak override --user` (as theme-sync does). Existing running
+  Bitwarden needs a restart after the override is first created or after
+  switching dark/light. If Bitwarden ever crashes at startup on Wayland
+  (Electron 39 hardware-acceleration bug mentioned in the Flathub wrapper),
+  remove the Bitwarden `DISPLAY_MODE` override from theme-sync and rebuild.
 - Enabled GNOME extensions via
   `files/gschema-overrides/zz1-silverblue-hybrid.gschema.override`:
   `background-logo@fedorahosted.org`, `appindicatorsupport@rgcjonas.gmail.com`,

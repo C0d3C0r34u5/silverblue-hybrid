@@ -1,5 +1,0 @@
-# Bitwarden's Flatpak wrapper defaults to X11 in AUTO mode, where Electron's
-# native menu bar ignores the host/portal dark theme. Force Wayland so the
-# menu bar follows system light/dark like the rest of the app.
-[Environment]
-DISPLAY_MODE=WAYLAND

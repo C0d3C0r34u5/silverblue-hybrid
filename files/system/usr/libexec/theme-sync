@@ -7,8 +7,9 @@ Uses only the system GNOME/Adwaita stack:
   * Icons/folders: Adwaita Colors variants Adwaita-<accent> (with MoreWaita
     integration), installed in ~/.local/share/icons
   * Qt5/Qt6: libqgtk3 platform theme + adw-gtk3 + Adwaita icons
-  * Flatpaks: portal + exposed user icon themes + adw-gtk3 runtime extensions;
-    Qt Flatpaks use the Adwaita Qt style extension (light / dark)
+  * Flatpaks: portal + user Flatpak overrides; Qt Flatpaks use the Adwaita Qt
+    style extension (light / dark), and Bitwarden is forced to Wayland so its
+    Electron menu bar follows the system light/dark theme
 
 Watches the wallpaper and color-scheme.  The wallpaper's dominant hue picks
 the GNOME accent colour (9 supported values); dark or greyscale wallpapers
@@ -276,25 +277,45 @@ def icon_theme_exists(name: str) -> bool:
     return False
 
 
-def set_flatpak_qt_style(dark: bool, *, dry_run: bool = False) -> None:
-    """Tell Flatpak Qt apps to use the Adwaita Qt style matching light/dark."""
+def set_flatpak_overrides(dark: bool, *, dry_run: bool = False) -> None:
+    """Set Flatpak user overrides for Qt light/dark and Bitwarden menu theming.
+
+    Bitwarden's Flatpak wrapper defaults to X11, where Electron's native menu
+    bar ignores the system/portal dark theme; forcing DISPLAY_MODE=WAYLAND
+    makes the whole window follow light/dark.
+    """
     flatpak = shutil.which("flatpak")
     if not flatpak:
         return
     style = "Adwaita-Dark" if dark else "Adwaita"
+    commands = [
+        [flatpak, "override", "--user", f"--env=QT_STYLE_OVERRIDE={style}"],
+        [
+            flatpak,
+            "override",
+            "--user",
+            "--env=DISPLAY_MODE=WAYLAND",
+            "com.bitwarden.desktop",
+        ],
+    ]
     if dry_run:
         log(f"flatpak override --user --env=QT_STYLE_OVERRIDE={style} (dry-run)")
-        return
-    try:
-        subprocess.run(
-            [flatpak, "override", "--user", f"--env=QT_STYLE_OVERRIDE={style}"],
-            check=False,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=15,
+        log(
+            "flatpak override --user --env=DISPLAY_MODE=WAYLAND "
+            "com.bitwarden.desktop (dry-run)"
         )
-    except Exception as exc:  # noqa: BLE001
-        log(f"flatpak style override failed: {exc}")
+        return
+    for command in commands:
+        try:
+            subprocess.run(
+                command,
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=15,
+            )
+        except Exception as exc:  # noqa: BLE001
+            log(f"flatpak override failed: {' '.join(command[1:])}: {exc}")
 
 
 def apply_theme(
@@ -345,8 +366,8 @@ def apply_theme(
     else:
         log(f"Icon theme {icon_theme} not found; leaving icon-theme unchanged.")
 
-    # 2. Flatpak Qt apps: Adwaita Qt style extension for the matching mode.
-    set_flatpak_qt_style(dark, dry_run=dry_run)
+    # 2. Flatpak user overrides: Qt style + Bitwarden Wayland (menu bar theme).
+    set_flatpak_overrides(dark, dry_run=dry_run)
 
     state = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
