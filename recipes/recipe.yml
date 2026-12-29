@@ -22,6 +22,8 @@ modules:
     - fedora-cisco-openh264
     copr:
     - scottames/ghostty
+    files:
+    - google-chrome.repo
   install:
     packages:
     - neovim
@@ -68,6 +70,7 @@ modules:
     - libreoffice-writer
     - libreoffice-calc
     - libreoffice-impress
+    - google-chrome-stable
     allow-erasing: true
   remove:
     packages:
@@ -82,7 +85,8 @@ modules:
     repo-name: flathub
     repo-title: Flathub (system-wide)
     install:
-    - io.missioncenter.MissionCenter
+    - net.nokyan.Resources
+    - com.bitwarden.desktop
     - com.mattjakeman.ExtensionManager
 - type: systemd
   user:

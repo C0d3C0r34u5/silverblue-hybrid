@@ -53,6 +53,7 @@ packages:
   - libreoffice-writer
   - libreoffice-calc
   - libreoffice-impress
+  - google-chrome-stable
   remove:
   - yelp
   - gnome-tour
@@ -64,10 +65,12 @@ packages:
   repos_enable:
   - fedora-cisco-openh264
   allow_erasing: true
-  repos: []
+  repos:
+  - google-chrome.repo
 flatpaks:
   install:
-  - io.missioncenter.MissionCenter
+  - net.nokyan.Resources
+  - com.bitwarden.desktop
   - com.mattjakeman.ExtensionManager
   remove: []
 files:
