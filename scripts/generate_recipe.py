@@ -56,6 +56,9 @@ def build_recipe(overlay: dict) -> dict:
     remove = [str(x) for x in as_list(packages.get("remove"))]
     copr = [str(x) for x in as_list(packages.get("copr"))]
     repos = [str(x) for x in as_list(packages.get("repos"))]
+    repos_enable = [str(x) for x in as_list(packages.get("repos_enable"))]
+    nonfree = packages.get("nonfree")
+    allow_erasing = bool(packages.get("allow_erasing"))
     fp_install = [str(x) for x in as_list(flatpaks.get("install"))]
     fp_remove = [str(x) for x in as_list(flatpaks.get("remove"))]
 
@@ -81,17 +84,24 @@ def build_recipe(overlay: dict) -> dict:
         modules.append({"type": "script", "scripts": [str(s) for s in scripts]})
 
     # 3. RPM packages (dnf module)
-    if install or remove or copr or repos:
+    if install or remove or copr or repos or repos_enable or nonfree:
         dnf: dict = {"type": "dnf"}
-        if copr or repos:
+        if copr or repos or repos_enable or nonfree:
             repo_cfg: dict = {}
+            if nonfree:
+                repo_cfg["nonfree"] = str(nonfree)
+            if repos_enable:
+                repo_cfg["enable"] = repos_enable
             if copr:
                 repo_cfg["copr"] = copr
             if repos:
                 repo_cfg["files"] = repos
             dnf["repos"] = repo_cfg
         if install:
-            dnf["install"] = {"packages": install}
+            install_cfg: dict = {"packages": install}
+            if allow_erasing:
+                install_cfg["allow-erasing"] = True
+            dnf["install"] = install_cfg
         if remove:
             dnf["remove"] = {"packages": remove}
         modules.append(dnf)

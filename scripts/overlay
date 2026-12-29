@@ -72,9 +72,10 @@ def load_overlay() -> dict:
         for key in ("install", "remove"):
             if data[section].get(key) is None:
                 data[section][key] = []
-    for key in ("copr", "repos"):
+    for key in ("copr", "repos", "repos_enable"):
         if data["packages"].get(key) is None:
             data["packages"][key] = []
+    data["packages"].setdefault("allow_erasing", False)
     if data.get("files") is None:
         data["files"] = [{"source": "system", "destination": "/"}]
     if data.get("scripts") is None:
@@ -203,6 +204,9 @@ def cmd_list(_args) -> None:
     show("RPM remove", p["remove"])
     show("COPR", p["copr"])
     show("Extra repos", p["repos"])
+    show("Enabled repos", p.get("repos_enable", []))
+    print(f"Nonfree repo: {p.get('nonfree') or '(none)'}")
+    print(f"Allow erasing on install: {bool(p.get('allow_erasing'))}")
     show("Flatpak install", f["install"])
     show("Flatpak remove", f["remove"])
     show("Scripts", d["scripts"])

@@ -22,6 +22,17 @@ packages:
   - gnome-weather
   - eza
   - ghostty
+  - ffmpeg
+  - mesa-va-drivers-freeworld.x86_64
+  - mesa-vulkan-drivers-freeworld.x86_64
+  - gstreamer1-plugins-bad-freeworld
+  - gstreamer1-plugins-ugly
+  - gstreamer1-vaapi.x86_64
+  - gstreamer1-plugin-openh264
+  - mozilla-openh264
+  - libheif-freeworld
+  - libva-utils
+  - vulkan-tools
   remove:
   - yelp
   - gnome-tour
@@ -29,6 +40,10 @@ packages:
   - ptyxis
   copr:
   - scottames/ghostty
+  nonfree: rpmfusion
+  repos_enable:
+  - fedora-cisco-openh264
+  allow_erasing: true
   repos: []
 flatpaks:
   install:

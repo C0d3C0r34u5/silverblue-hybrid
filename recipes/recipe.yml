@@ -16,6 +16,9 @@ modules:
   - install-opencode.sh
 - type: dnf
   repos:
+    nonfree: rpmfusion
+    enable:
+    - fedora-cisco-openh264
     copr:
     - scottames/ghostty
   install:
@@ -33,6 +36,18 @@ modules:
     - gnome-weather
     - eza
     - ghostty
+    - ffmpeg
+    - mesa-va-drivers-freeworld.x86_64
+    - mesa-vulkan-drivers-freeworld.x86_64
+    - gstreamer1-plugins-bad-freeworld
+    - gstreamer1-plugins-ugly
+    - gstreamer1-vaapi.x86_64
+    - gstreamer1-plugin-openh264
+    - mozilla-openh264
+    - libheif-freeworld
+    - libva-utils
+    - vulkan-tools
+    allow-erasing: true
   remove:
     packages:
     - yelp
