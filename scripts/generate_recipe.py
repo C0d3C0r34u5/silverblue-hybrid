@@ -51,6 +51,8 @@ def build_recipe(overlay: dict) -> dict:
     flatpaks = overlay.get("flatpaks") or {}
     files = as_list(overlay.get("files"))
     scripts = as_list(overlay.get("scripts"))
+    gschema_overrides = [str(x) for x in as_list(overlay.get("gschema_overrides"))]
+    systemd = overlay.get("systemd") or {}
 
     install = [str(x) for x in as_list(packages.get("install"))]
     remove = [str(x) for x in as_list(packages.get("remove"))]
@@ -125,7 +127,26 @@ def build_recipe(overlay: dict) -> dict:
             }
         )
 
-    # 5. Install cosign policy files so signed image verification works
+    # 5. Systemd units: files/systemd/{system,user}/ copied + enable/disable
+    if systemd:
+        systemd_mod: dict = {"type": "systemd"}
+        for scope in ("system", "user"):
+            scope_cfg = systemd.get(scope) or {}
+            scope_out: dict = {}
+            for action in ("enabled", "disabled", "masked", "unmasked"):
+                vals = as_list(scope_cfg.get(action))
+                if vals:
+                    scope_out[action] = [str(v) for v in vals]
+            if scope_out:
+                systemd_mod[scope] = scope_out
+        if len(systemd_mod) > 1:
+            modules.append(systemd_mod)
+
+    # 6. GSettings overrides (files/gschema-overrides/*.gschema.override)
+    if gschema_overrides:
+        modules.append({"type": "gschema-overrides", "include": gschema_overrides})
+
+    # 7. Install cosign policy files so signed image verification works
     modules.append({"type": "signing"})
 
     recipe = {

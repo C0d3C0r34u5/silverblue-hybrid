@@ -33,6 +33,16 @@ packages:
   - libheif-freeworld
   - libva-utils
   - vulkan-tools
+  - gnome-tweaks
+  - adw-gtk3-theme
+  - gnome-shell-extension-appindicator
+  - gnome-shell-extension-dash-to-dock
+  - gnome-shell-extension-caffeine
+  - gnome-shell-extension-gsconnect
+  - gnome-shell-extension-user-theme
+  - qt5-qtbase-gui
+  - qt5-qtwayland
+  - qadwaitadecorations-qt5
   remove:
   - yelp
   - gnome-tour
@@ -48,9 +58,19 @@ packages:
 flatpaks:
   install:
   - io.missioncenter.MissionCenter
+  - com.mattjakeman.ExtensionManager
   remove: []
 files:
 - source: system
   destination: /
 scripts:
 - install-opencode.sh
+- install-themes.sh
+
+gschema_overrides:
+- zz1-silverblue-hybrid.gschema.override
+
+systemd:
+  user:
+    enabled:
+    - theme-sync.service

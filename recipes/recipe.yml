@@ -14,6 +14,7 @@ modules:
 - type: script
   scripts:
   - install-opencode.sh
+  - install-themes.sh
 - type: dnf
   repos:
     nonfree: rpmfusion
@@ -47,6 +48,16 @@ modules:
     - libheif-freeworld
     - libva-utils
     - vulkan-tools
+    - gnome-tweaks
+    - adw-gtk3-theme
+    - gnome-shell-extension-appindicator
+    - gnome-shell-extension-dash-to-dock
+    - gnome-shell-extension-caffeine
+    - gnome-shell-extension-gsconnect
+    - gnome-shell-extension-user-theme
+    - qt5-qtbase-gui
+    - qt5-qtwayland
+    - qadwaitadecorations-qt5
     allow-erasing: true
   remove:
     packages:
@@ -62,4 +73,12 @@ modules:
     repo-title: Flathub (system-wide)
     install:
     - io.missioncenter.MissionCenter
+    - com.mattjakeman.ExtensionManager
+- type: systemd
+  user:
+    enabled:
+    - theme-sync.service
+- type: gschema-overrides
+  include:
+  - zz1-silverblue-hybrid.gschema.override
 - type: signing

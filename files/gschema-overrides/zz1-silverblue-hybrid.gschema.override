@@ -1,0 +1,2 @@
+[org.gnome.shell]
+enabled-extensions=['background-logo@fedorahosted.org', 'appindicatorsupport@rgcjonas.gmail.com', 'dash-to-dock@micxgx.gmail.com', 'gsconnect@andyholmes.github.io', 'caffeine@patapon.info', 'user-theme@gnome-shell-extensions.gcampax.github.com']

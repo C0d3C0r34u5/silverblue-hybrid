@@ -80,6 +80,10 @@ def load_overlay() -> dict:
         data["files"] = [{"source": "system", "destination": "/"}]
     if data.get("scripts") is None:
         data["scripts"] = []
+    if data.get("gschema_overrides") is None:
+        data["gschema_overrides"] = []
+    if data.get("systemd") is None:
+        data["systemd"] = {}
     return data
 
 
@@ -210,6 +214,9 @@ def cmd_list(_args) -> None:
     show("Flatpak install", f["install"])
     show("Flatpak remove", f["remove"])
     show("Scripts", d["scripts"])
+    show("GSettings overrides", d.get("gschema_overrides", []))
+    if d.get("systemd"):
+        print("Systemd:", d["systemd"])
     print("Files module:", d["files"])
 
 

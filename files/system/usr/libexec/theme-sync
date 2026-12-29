@@ -1,0 +1,424 @@
+#!/usr/bin/env python3
+"""Wallpaper accent + folder colour and GNOME light/dark theme sync.
+
+Uses only the system GNOME/Adwaita stack:
+  * GTK3: adw-gtk3 (light) / adw-gtk3-dark (dark)
+  * GTK4/libadwaita + GNOME Shell: GNOME defaults + accent-color / color-scheme
+  * Icons/folders: Adwaita Colors variants Adwaita-<accent> (with MoreWaita
+    integration), installed in ~/.local/share/icons
+  * Qt5/Qt6: libqgtk3 platform theme + adw-gtk3 + Adwaita icons
+  * Flatpaks: portal + exposed user icon themes + adw-gtk3 runtime extensions;
+    Qt Flatpaks use the Adwaita Qt style extension (light / dark)
+
+Watches the wallpaper and color-scheme.  The wallpaper's dominant hue picks
+the GNOME accent colour (9 supported values); dark or greyscale wallpapers
+use slate.  Light/dark follows the system color-scheme.
+"""
+
+from __future__ import annotations
+
+import argparse
+import colorsys
+import json
+import math
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib  # noqa: E402
+
+HOME = Path.home()
+CACHE_DIR = HOME / ".cache" / "theme-sync"
+STATE_FILE = CACHE_DIR / "state.json"
+ICONS_DIR = HOME / ".local" / "share" / "icons"
+
+ANALYSIS_SIZE = 96
+DARK_WALLPAPER_THRESHOLD = 0.42
+FALLBACK_ACCENT = "slate"
+
+# GNOME accent colours (GNOME 47-51 palette; also the highlight colours used
+# by the Adwaita Colors icon variants).
+ACCENTS = {
+    "blue": "#3584e4",
+    "teal": "#2190a4",
+    "green": "#3a944a",
+    "yellow": "#c88800",
+    "orange": "#ed5b00",
+    "red": "#e62d42",
+    "pink": "#d56199",
+    "purple": "#9141ac",
+    "slate": "#6f8396",
+}
+
+
+def log(msg: str) -> None:
+    print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}", flush=True)
+
+
+def hex_to_rgb(hex_colour: str) -> tuple[int, int, int]:
+    h = hex_colour.lstrip("#")
+    return tuple(int(h[i : i + 2], 16) for i in (0, 2, 4))  # type: ignore[return-value]
+
+
+def rgb_to_hsv(rgb: tuple[int, int, int]) -> tuple[float, float, float]:
+    r, g, b = (c / 255.0 for c in rgb)
+    return colorsys.rgb_to_hsv(r, g, b)
+
+
+def circular_hue_distance(a: float, b: float) -> float:
+    d = abs((a - b) % 360.0)
+    return min(d, 360.0 - d)
+
+
+for _name, _hex in ACCENTS.items():
+    _h, _s, _v = rgb_to_hsv(hex_to_rgb(_hex))
+    ACCENTS[_name] = {"hex": _hex, "hue": _h * 360.0}  # type: ignore[assignment]
+
+
+def load_rgb_pixels(path: Path, size: int = ANALYSIS_SIZE) -> bytes | None:
+    """Decode an image (including JXL) to raw RGB bytes via ImageMagick or PIL."""
+    magick = shutil.which("magick") or shutil.which("convert")
+    if magick:
+        cmd = [
+            magick,
+            str(path),
+            "-auto-orient",
+            "-resize",
+            f"{size}x{size}^",
+            "-gravity",
+            "center",
+            "-extent",
+            f"{size}x{size}",
+            "-depth",
+            "8",
+            "-strip",
+            "rgb:-",
+        ]
+        try:
+            out = subprocess.check_output(
+                cmd,
+                stderr=subprocess.DEVNULL,
+                timeout=20,
+                env={**os.environ, "MAGICK_THREAD_LIMIT": "2"},
+            )
+            if len(out) == size * size * 3:
+                return out
+        except Exception as exc:  # noqa: BLE001
+            log(f"ImageMagick failed to decode {path}: {exc}")
+
+    try:
+        from PIL import Image  # type: ignore
+
+        with Image.open(path) as im:
+            im = im.convert("RGB").resize((size, size))
+            return im.tobytes()
+    except Exception as exc:  # noqa: BLE001
+        log(f"PIL failed to decode {path}: {exc}")
+    return None
+
+
+def analyse_wallpaper(path: Path) -> dict | None:
+    """Return chosen GNOME accent key (also folder colour) for a wallpaper."""
+    raw = load_rgb_pixels(path)
+    if not raw:
+        return None
+    n = len(raw) // 3
+    bins = [0.0] * 36
+    hue_x = [0.0] * 36
+    hue_y = [0.0] * 36
+    sat_weighted = [0.0] * 36
+    weight_sum = [0.0] * 36
+    total_weight = 0.0
+    v_hist = [0] * 256
+
+    for i in range(n):
+        r, g, b = raw[3 * i], raw[3 * i + 1], raw[3 * i + 2]
+        h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+        v_hist[min(int(v * 255), 255)] += 1
+        if v < 0.10 or s < 0.08:
+            continue
+        w = (s**1.2) * v
+        hb = min(int(h * 36), 35)
+        bins[hb] += w
+        ang = h * 2.0 * math.pi
+        hue_x[hb] += math.cos(ang) * w
+        hue_y[hb] += math.sin(ang) * w
+        sat_weighted[hb] += s * w
+        weight_sum[hb] += w
+        total_weight += w
+
+    # Median HSV value across the whole image.
+    half = n // 2
+    acc = 0
+    median_value = 0.0
+    for idx, count in enumerate(v_hist):
+        acc += count
+        if acc >= half:
+            median_value = idx / 255.0
+            break
+    wallpaper_dark = median_value < DARK_WALLPAPER_THRESHOLD
+
+    if wallpaper_dark:
+        return {
+            "accent": FALLBACK_ACCENT,
+            "reason": "dark wallpaper",
+            "median_value": round(median_value, 3),
+            "wallpaper_dark": True,
+        }
+    if total_weight < 0.02 * n:
+        return {
+            "accent": FALLBACK_ACCENT,
+            "reason": "no dominant colour (greyscale wallpaper)",
+            "median_value": round(median_value, 3),
+            "wallpaper_dark": False,
+        }
+
+    smoothed = [
+        bins[b] * 2.0 + bins[(b - 1) % 36] + bins[(b + 1) % 36] for b in range(36)
+    ]
+    best = max(range(36), key=lambda b: smoothed[b])
+    x = y = 0.0
+    for off in (-1, 0, 1):
+        hb = (best + off) % 36
+        x += hue_x[hb]
+        y += hue_y[hb]
+    hue = math.degrees(math.atan2(y, x)) % 360.0
+
+    sw = s_sum = 0.0
+    for off in (-1, 0, 1):
+        hb = (best + off) % 36
+        sw += weight_sum[hb]
+        s_sum += sat_weighted[hb]
+    sat = s_sum / sw if sw else 0.0
+
+    # Slate is reserved for dark/greyscale wallpapers (fallback above); its
+    # hue is nearly identical to blue, so exclude it from hue matching.
+    scored = []
+    for name, info in ACCENTS.items():
+        if name == FALLBACK_ACCENT:
+            continue
+        hd = circular_hue_distance(hue, info["hue"])
+        scored.append((hd, name))
+    scored.sort()
+    _, chosen = scored[0]
+    return {
+        "accent": chosen,
+        "hue": round(hue, 1),
+        "sat": round(sat, 3),
+        "hue_distance": round(scored[0][0], 1),
+        "runner_up": scored[1][1],
+        "candidates": [(k, round(sc, 1)) for sc, k in scored[:3]],
+        "median_value": round(median_value, 3),
+        "wallpaper_dark": False,
+    }
+
+
+def uri_to_path(uri: str) -> Path | None:
+    if not uri:
+        return None
+    parsed = urlparse(uri)
+    if parsed.scheme in ("", "file"):
+        if parsed.scheme == "file":
+            return Path(unquote(parsed.path))
+        return Path(uri)
+    return None
+
+
+def resolve_wallpaper(uri: str) -> Path | None:
+    path = uri_to_path(uri)
+    if path is None:
+        return None
+    if not path.is_file():
+        log(f"Wallpaper file not found: {path}")
+        return None
+    if path.suffix.lower() == ".xml":
+        try:
+            text = path.read_text(errors="ignore")
+            m = re.search(r"<file>([^<]+)</file>", text)
+            if m:
+                candidate = Path(m.group(1).strip())
+                if candidate.is_file():
+                    return candidate
+        except Exception:  # noqa: BLE001
+            pass
+        log(f"Could not resolve dynamic wallpaper XML: {path}")
+        return None
+    return path
+
+
+def set_gsetting(settings: Gio.Settings, key: str, value: str, *, dry_run: bool = False) -> bool:
+    current = settings.get_string(key)
+    if current == value:
+        return False
+    if not dry_run:
+        settings.set_string(key, value)
+    log(f"gsettings {key}: {current!r} -> {value!r}{' (dry-run)' if dry_run else ''}")
+    return True
+
+
+def icon_theme_for(accent: str) -> str:
+    return f"Adwaita-{accent}"
+
+
+def icon_theme_exists(name: str) -> bool:
+    for base in (ICONS_DIR, HOME / ".icons", Path("/usr/share/icons")):
+        if (base / name / "index.theme").is_file():
+            return True
+    return False
+
+
+def set_flatpak_qt_style(dark: bool, *, dry_run: bool = False) -> None:
+    """Tell Flatpak Qt apps to use the Adwaita Qt style matching light/dark."""
+    flatpak = shutil.which("flatpak")
+    if not flatpak:
+        return
+    style = "Adwaita-Dark" if dark else "Adwaita"
+    if dry_run:
+        log(f"flatpak override --user --env=QT_STYLE_OVERRIDE={style} (dry-run)")
+        return
+    try:
+        subprocess.run(
+            [flatpak, "override", "--user", f"--env=QT_STYLE_OVERRIDE={style}"],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=15,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log(f"flatpak style override failed: {exc}")
+
+
+def apply_theme(
+    *,
+    dry_run: bool = False,
+    force_path: Path | None = None,
+    print_analysis: bool = False,
+) -> dict | None:
+    background = Gio.Settings.new("org.gnome.desktop.background")
+    interface = Gio.Settings.new("org.gnome.desktop.interface")
+
+    colour_scheme = interface.get_string("color-scheme")
+    dark = colour_scheme == "prefer-dark"
+
+    if force_path is not None:
+        path: Path | None = force_path
+    else:
+        uri = background.get_string("picture-uri-dark" if dark else "picture-uri")
+        if not uri and dark:
+            uri = background.get_string("picture-uri")
+        path = resolve_wallpaper(uri)
+    if path is None:
+        log("No usable wallpaper; leaving theme unchanged.")
+        return None
+
+    analysis = analyse_wallpaper(path)
+    if analysis is None:
+        log(f"Could not analyse wallpaper {path}; leaving theme unchanged.")
+        return None
+
+    accent = analysis["accent"]
+    gtk_theme = "adw-gtk3-dark" if dark else "adw-gtk3"
+    icon_theme = icon_theme_for(accent)
+
+    log(
+        f"Wallpaper {path.name}: median_v={analysis.get('median_value')} "
+        f"hue={analysis.get('hue')} sat={analysis.get('sat')} -> accent={accent} "
+        f"(dark={dark}, gtk={gtk_theme}, icons={icon_theme})"
+    )
+    if print_analysis:
+        return analysis
+
+    # 1. Accent colour + GTK3 theme + icon/folder theme.
+    set_gsetting(interface, "accent-color", accent, dry_run=dry_run)
+    set_gsetting(interface, "gtk-theme", gtk_theme, dry_run=dry_run)
+    if icon_theme_exists(icon_theme):
+        set_gsetting(interface, "icon-theme", icon_theme, dry_run=dry_run)
+    else:
+        log(f"Icon theme {icon_theme} not found; leaving icon-theme unchanged.")
+
+    # 2. Flatpak Qt apps: Adwaita Qt style extension for the matching mode.
+    set_flatpak_qt_style(dark, dry_run=dry_run)
+
+    state = {
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "wallpaper": str(path),
+        "color_scheme": colour_scheme,
+        "dark": dark,
+        "accent_color": accent,
+        "gtk_theme": gtk_theme,
+        "icon_theme": icon_theme,
+        "analysis": analysis,
+    }
+    if not dry_run:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = STATE_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state, indent=2) + "\n")
+        tmp.replace(STATE_FILE)
+    return state
+
+
+class Watcher:
+    def __init__(self) -> None:
+        self.background = Gio.Settings.new("org.gnome.desktop.background")
+        self.interface = Gio.Settings.new("org.gnome.desktop.interface")
+        self._timeout_id: int | None = None
+        self._loop = GLib.MainLoop()
+
+    def _schedule(self, *_args) -> None:
+        if self._timeout_id is not None:
+            GLib.source_remove(self._timeout_id)
+        self._timeout_id = GLib.timeout_add(600, self._run)
+
+    def _run(self) -> bool:
+        self._timeout_id = None
+        try:
+            apply_theme()
+        except Exception as exc:  # noqa: BLE001
+            log(f"apply failed: {exc!r}")
+        return False
+
+    def run(self) -> None:
+        log("theme-sync starting")
+        try:
+            apply_theme()
+        except Exception as exc:  # noqa: BLE001
+            log(f"initial apply failed: {exc!r}")
+        self.background.connect("changed::picture-uri", self._schedule)
+        self.background.connect("changed::picture-uri-dark", self._schedule)
+        self.interface.connect("changed::color-scheme", self._schedule)
+        signal.signal(signal.SIGTERM, lambda *_: self._loop.quit())
+        signal.signal(signal.SIGINT, lambda *_: self._loop.quit())
+        self._loop.run()
+        log("theme-sync stopped")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--once", action="store_true", help="apply theme once and exit")
+    parser.add_argument("--dry-run", action="store_true", help="print changes without applying them")
+    parser.add_argument("--test", metavar="IMAGE", type=Path, help="analyse an image and print the chosen accent")
+    args = parser.parse_args()
+
+    if args.test:
+        analysis = apply_theme(dry_run=True, force_path=args.test, print_analysis=True)
+        print(json.dumps(analysis, indent=2))
+        return 0 if analysis else 1
+    if args.once or args.dry_run:
+        state = apply_theme(dry_run=args.dry_run)
+        return 0 if state else 1
+
+    Watcher().run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
