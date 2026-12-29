@@ -305,6 +305,14 @@ User laptop: **Ryzen AI 9 365 / Radeon 880M (RDNA 3.5, Strix Point)**.
   `QT_WAYLAND_DECORATION=qadwaitadecorations` in
   `/etc/environment.d/90-theme-sync.conf`, `/etc/profile.d/90-qt-theme.sh`,
   and `/etc/flatpak/overrides/global`.
+- Flatpak light/dark: `theme-sync` writes user Flatpak overrides
+  `GTK_THEME=Adwaita:dark` (dark) / `GTK_THEME=Adwaita` (light), plus
+  `QT_STYLE_OVERRIDE=Adwaita-Dark`/`Adwaita`. This uses GTK's built-in
+  Adwaita dark variant so it works without `org.gtk.Gtk3theme.*` runtime
+  extensions and fixes Electron/Bitwarden's top menu bar staying light in
+  Flatpak (content follows the portal, while the native menu bar uses GTK
+  theme inside the sandbox). Existing Flatpak apps may need a restart after a
+  light/dark switch because `GTK_THEME` is a launch-time environment variable.
 - Enabled GNOME extensions via
   `files/gschema-overrides/zz1-silverblue-hybrid.gschema.override`:
   `background-logo@fedorahosted.org`, `appindicatorsupport@rgcjonas.gmail.com`,
