@@ -58,6 +58,13 @@ modules:
     - qt5-qtbase-gui
     - qt5-qtwayland
     - qadwaitadecorations-qt5
+    - gnome-clocks
+    - gnome-contacts
+    - simple-scan
+    - mediawriter
+    - papers
+    - loupe
+    - showtime
     allow-erasing: true
   remove:
     packages:
