@@ -39,4 +39,3 @@ files:
   destination: /
 scripts:
 - install-opencode.sh
-- install-shell-config.sh
