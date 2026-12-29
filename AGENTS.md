@@ -305,18 +305,17 @@ User laptop: **Ryzen AI 9 365 / Radeon 880M (RDNA 3.5, Strix Point)**.
   `QT_WAYLAND_DECORATION=qadwaitadecorations` in
   `/etc/environment.d/90-theme-sync.conf`, `/etc/profile.d/90-qt-theme.sh`,
   and `/etc/flatpak/overrides/global`.
-- Flatpak light/dark: `theme-sync` mirrors `/usr/share/themes/adw-gtk3` and
-  `adw-gtk3-dark` into `~/.themes`, then writes user Flatpak overrides:
-  `--filesystem=~/.themes:ro`, `GTK_THEME=adw-gtk3-dark` (dark) /
-  `GTK_THEME=adw-gtk3` (light), and `QT_STYLE_OVERRIDE=Adwaita-Dark`/`Adwaita`.
-  This fixes Electron/Bitwarden's top menu bar staying light in Flatpak:
-  Bitwarden's wrapper runs Electron on X11 by default, where the menu bar
-  takes its GTK theme from XSETTINGS/GTK inside the sandbox; without the host
-  theme exposed it falls back to light Adwaita. Existing Flatpak apps may need
-  a restart after a light/dark switch because `GTK_THEME` is a launch-time
-  environment variable. (Forcing `DISPLAY_MODE=WAYLAND` for Bitwarden also
-  makes its menu bar follow dark mode, but was not used to avoid the Electron
-  39 Wayland/hardware-acceleration crash noted in the Flathub wrapper.)
+- Flatpak light/dark: `theme-sync` writes the user Flatpak override
+  `QT_STYLE_OVERRIDE=Adwaita-Dark` (dark) / `Adwaita` (light) for Qt apps.
+  Bitwarden (`com.bitwarden.desktop`) has a static system Flatpak override at
+  `/etc/flatpak/overrides/com.bitwarden.desktop` with
+  `[Environment] DISPLAY_MODE=WAYLAND`. Bitwarden's Flatpak wrapper defaults
+  to X11 when both X11/Wayland sockets exist, and under X11 Electron's native
+  menu bar stays light regardless of GTK theme env overrides; forcing Wayland
+  makes the menu bar follow system light/dark (via portal) with the rest of
+  the app. If Bitwarden ever crashes at startup on Wayland (Electron 39
+  hardware-acceleration bug mentioned in the Flathub wrapper), remove that
+  override file and rebuild.
 - Enabled GNOME extensions via
   `files/gschema-overrides/zz1-silverblue-hybrid.gschema.override`:
   `background-logo@fedorahosted.org`, `appindicatorsupport@rgcjonas.gmail.com`,
