@@ -64,9 +64,9 @@ packages:
   nonfree: rpmfusion
   repos_enable:
   - fedora-cisco-openh264
+  - google-chrome
   allow_erasing: true
-  repos:
-  - google-chrome.repo
+  repos: []
 flatpaks:
   install:
   - net.nokyan.Resources

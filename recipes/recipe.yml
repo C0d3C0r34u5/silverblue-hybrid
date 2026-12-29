@@ -20,10 +20,9 @@ modules:
     nonfree: rpmfusion
     enable:
     - fedora-cisco-openh264
+    - google-chrome
     copr:
     - scottames/ghostty
-    files:
-    - google-chrome.repo
   install:
     packages:
     - neovim
