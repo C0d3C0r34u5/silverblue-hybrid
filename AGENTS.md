@@ -306,18 +306,23 @@ User laptop: **Ryzen AI 9 365 / Radeon 880M (RDNA 3.5, Strix Point)**.
   `/etc/environment.d/90-theme-sync.conf`, `/etc/profile.d/90-qt-theme.sh`,
   and `/etc/flatpak/overrides/global`.
 - Flatpak light/dark: `theme-sync` writes user Flatpak overrides:
-  `QT_STYLE_OVERRIDE=Adwaita-Dark` (dark) / `Adwaita` (light) for Qt apps, and
-  `flatpak override --user --env=DISPLAY_MODE=WAYLAND com.bitwarden.desktop`.
+  - global: `GTK_THEME=Adwaita:dark` (dark) / `GTK_THEME=Adwaita` (light)
+    (GTK's built-in Adwaita variant, works inside sandboxes without
+    `org.gtk.Gtk3theme.*` runtime extensions) and
+    `QT_STYLE_OVERRIDE=Adwaita-Dark`/`Adwaita`;
+  - Bitwarden (`com.bitwarden.desktop`):
+    `DISPLAY_MODE=WAYLAND` (app-specific).
   Bitwarden's Flatpak wrapper defaults to X11 when both X11/Wayland sockets
-  exist; under X11 Electron's native menu bar stays light regardless of GTK
-  theme/`GTK_THEME` env overrides, while forcing Wayland makes the menu bar
-  follow system light/dark (via portal) with the rest of the app. Note:
-  static files under `/etc/flatpak/overrides/` were not read by Flatpak here;
-  use `flatpak override --user` (as theme-sync does). Existing running
-  Bitwarden needs a restart after the override is first created or after
-  switching dark/light. If Bitwarden ever crashes at startup on Wayland
-  (Electron 39 hardware-acceleration bug mentioned in the Flathub wrapper),
-  remove the Bitwarden `DISPLAY_MODE` override from theme-sync and rebuild.
+  exist; under X11 Electron's native menu bar stays light even with
+  `GTK_THEME` set. With Wayland + `GTK_THEME=Adwaita:dark`, the menu bar and
+  content follow dark mode (and light mode on next launch). `GTK_THEME` is a
+  launch-time env var, so if you toggle light/dark while Bitwarden is running,
+  the content updates live via portal but the menu bar updates on restart.
+  Note: static files under `/etc/flatpak/overrides/` were not read by Flatpak
+  here; use `flatpak override --user` (as theme-sync does). If Bitwarden ever
+  crashes at startup on Wayland (Electron 39 hardware-acceleration bug
+  mentioned in the Flathub wrapper), remove the Bitwarden `DISPLAY_MODE`
+  override from theme-sync and rebuild.
 - Enabled GNOME extensions via
   `files/gschema-overrides/zz1-silverblue-hybrid.gschema.override`:
   `background-logo@fedorahosted.org`, `appindicatorsupport@rgcjonas.gmail.com`,

@@ -7,9 +7,10 @@ Uses only the system GNOME/Adwaita stack:
   * Icons/folders: Adwaita Colors variants Adwaita-<accent> (with MoreWaita
     integration), installed in ~/.local/share/icons
   * Qt5/Qt6: libqgtk3 platform theme + adw-gtk3 + Adwaita icons
-  * Flatpaks: portal + user Flatpak overrides; Qt Flatpaks use the Adwaita Qt
-    style extension (light / dark), and Bitwarden is forced to Wayland so its
-    Electron menu bar follows the system light/dark theme
+  * Flatpaks: portal + user Flatpak overrides; GTK_THEME=Adwaita:dark/Adwaita
+    (built-in GTK theme/variant) and QT_STYLE_OVERRIDE for Qt Flatpaks, and
+    Bitwarden is forced to Wayland so its Electron menu bar follows the
+    system light/dark theme (restart the app after toggling light/dark)
 
 Watches the wallpaper and color-scheme.  The wallpaper's dominant hue picks
 the GNOME accent colour (9 supported values); dark or greyscale wallpapers
@@ -278,18 +279,27 @@ def icon_theme_exists(name: str) -> bool:
 
 
 def set_flatpak_overrides(dark: bool, *, dry_run: bool = False) -> None:
-    """Set Flatpak user overrides for Qt light/dark and Bitwarden menu theming.
+    """Set Flatpak user overrides for light/dark and Bitwarden menu theming.
 
-    Bitwarden's Flatpak wrapper defaults to X11, where Electron's native menu
-    bar ignores the system/portal dark theme; forcing DISPLAY_MODE=WAYLAND
-    makes the whole window follow light/dark.
+    Adwaita:dark/Adwaita are GTK's built-in theme/variant, so they work inside
+    the sandbox without org.gtk.Gtk3theme.* runtime extensions. Bitwarden's
+    Flatpak wrapper defaults to X11, where Electron's native menu bar ignores
+    GTK_THEME; forcing DISPLAY_MODE=WAYLAND together with GTK_THEME=Adwaita:dark
+    makes the whole window (including the menu bar) follow light/dark.
     """
     flatpak = shutil.which("flatpak")
     if not flatpak:
         return
     style = "Adwaita-Dark" if dark else "Adwaita"
+    gtk_theme = "Adwaita:dark" if dark else "Adwaita"
     commands = [
-        [flatpak, "override", "--user", f"--env=QT_STYLE_OVERRIDE={style}"],
+        [
+            flatpak,
+            "override",
+            "--user",
+            f"--env=QT_STYLE_OVERRIDE={style}",
+            f"--env=GTK_THEME={gtk_theme}",
+        ],
         [
             flatpak,
             "override",
@@ -299,7 +309,10 @@ def set_flatpak_overrides(dark: bool, *, dry_run: bool = False) -> None:
         ],
     ]
     if dry_run:
-        log(f"flatpak override --user --env=QT_STYLE_OVERRIDE={style} (dry-run)")
+        log(
+            f"flatpak override --user --env=QT_STYLE_OVERRIDE={style} "
+            f"--env=GTK_THEME={gtk_theme} (dry-run)"
+        )
         log(
             "flatpak override --user --env=DISPLAY_MODE=WAYLAND "
             "com.bitwarden.desktop (dry-run)"
