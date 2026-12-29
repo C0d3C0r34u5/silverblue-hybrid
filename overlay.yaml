@@ -26,6 +26,7 @@ packages:
   - yelp
   - gnome-tour
   - gnome-system-monitor
+  - ptyxis
   copr:
   - scottames/ghostty
   repos: []

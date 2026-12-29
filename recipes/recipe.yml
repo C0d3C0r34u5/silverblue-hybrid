@@ -39,6 +39,7 @@ modules:
     - yelp
     - gnome-tour
     - gnome-system-monitor
+    - ptyxis
 - type: default-flatpaks@v1
   notify: true
   system:
