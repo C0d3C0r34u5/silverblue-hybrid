@@ -20,7 +20,6 @@ modules:
     nonfree: rpmfusion
     enable:
     - fedora-cisco-openh264
-    - google-chrome
     copr:
     - scottames/ghostty
   install:
@@ -69,7 +68,6 @@ modules:
     - libreoffice-writer
     - libreoffice-calc
     - libreoffice-impress
-    - google-chrome-stable
     allow-erasing: true
   remove:
     packages:
@@ -86,6 +84,7 @@ modules:
     install:
     - net.nokyan.Resources
     - com.bitwarden.desktop
+    - com.google.Chrome
     - com.mattjakeman.ExtensionManager
 - type: systemd
   user:
