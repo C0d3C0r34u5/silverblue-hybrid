@@ -65,6 +65,9 @@ modules:
     - papers
     - loupe
     - showtime
+    - libreoffice-writer
+    - libreoffice-calc
+    - libreoffice-impress
     allow-erasing: true
   remove:
     packages:

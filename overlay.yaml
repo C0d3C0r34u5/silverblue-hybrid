@@ -50,6 +50,9 @@ packages:
   - papers
   - loupe
   - showtime
+  - libreoffice-writer
+  - libreoffice-calc
+  - libreoffice-impress
   remove:
   - yelp
   - gnome-tour
