@@ -28,6 +28,7 @@ modules:
     - gnome-calculator
     - gnome-calendar
     - gnome-weather
+    - eza
   remove:
     packages:
     - yelp
