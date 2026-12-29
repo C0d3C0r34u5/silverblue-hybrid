@@ -33,6 +33,7 @@ modules:
     - gnome-calendar
     - gnome-weather
     - eza
+    - ghostty
   remove:
     packages:
     - yelp

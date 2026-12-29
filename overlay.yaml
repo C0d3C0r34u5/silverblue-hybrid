@@ -21,6 +21,7 @@ packages:
   - gnome-calendar
   - gnome-weather
   - eza
+  - ghostty
   remove:
   - yelp
   - gnome-tour
