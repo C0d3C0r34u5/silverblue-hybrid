@@ -16,6 +16,9 @@ modules:
   - install-opencode.sh
   - install-shell-config.sh
 - type: dnf
+  repos:
+    copr:
+    - scottames/ghostty
   install:
     packages:
     - neovim

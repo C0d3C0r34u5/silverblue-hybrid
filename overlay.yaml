@@ -25,7 +25,8 @@ packages:
   - yelp
   - gnome-tour
   - gnome-system-monitor
-  copr: []
+  copr:
+  - scottames/ghostty
   repos: []
 flatpaks:
   install:
