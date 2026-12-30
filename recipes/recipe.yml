@@ -32,6 +32,7 @@ modules:
     - gcc
     - make
     - git
+    - zstd
     - gnome-calculator
     - gnome-calendar
     - gnome-weather
@@ -75,6 +76,11 @@ modules:
     - gnome-tour
     - gnome-system-monitor
     - ptyxis
+- type: brew
+  auto-update: false
+  auto-upgrade: false
+  nofile-limits: true
+  brew-analytics: false
 - type: default-flatpaks@v1
   notify: true
   system:
@@ -83,7 +89,6 @@ modules:
     repo-title: Flathub (system-wide)
     install:
     - net.nokyan.Resources
-    - com.bitwarden.desktop
     - com.google.Chrome
     - com.mattjakeman.ExtensionManager
 - type: systemd

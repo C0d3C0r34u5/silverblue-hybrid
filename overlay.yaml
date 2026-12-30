@@ -17,6 +17,7 @@ packages:
   - gcc
   - make
   - git
+  - zstd
   - gnome-calculator
   - gnome-calendar
   - gnome-weather
@@ -68,10 +69,14 @@ packages:
 flatpaks:
   install:
   - net.nokyan.Resources
-  - com.bitwarden.desktop
   - com.google.Chrome
   - com.mattjakeman.ExtensionManager
   remove: []
+brew:
+  auto-update: false
+  auto-upgrade: false
+  brew-analytics: false
+  nofile-limits: true
 files:
 - source: system
   destination: /

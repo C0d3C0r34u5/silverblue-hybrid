@@ -213,6 +213,8 @@ def cmd_list(_args) -> None:
     print(f"Allow erasing on install: {bool(p.get('allow_erasing'))}")
     show("Flatpak install", f["install"])
     show("Flatpak remove", f["remove"])
+    if d.get("brew"):
+        print("Brew:", d["brew"])
     show("Scripts", d["scripts"])
     show("GSettings overrides", d.get("gschema_overrides", []))
     if d.get("systemd"):

@@ -15,10 +15,10 @@ Keep it updated when meaningful changes are made.
 - **Signing:** cosign; public key committed as `cosign.pub`
 - **Source of truth:** `overlay.yaml`
 - **Generated file:** `recipes/recipe.yml` (do not hand-edit; regenerate)
-- **Latest verified state at handoff:** commit `5aabeb7`
-  ("Replace Google Chrome RPM with official Flatpak"); build run `52547674735`
-  succeeded; VM rebuilt and booted with the image and first-boot flatpaks
-  installed (including `com.google.Chrome`).
+- **Latest verified state at handoff:** see `git log --oneline -5` and GitHub
+  Actions. Most recent changes: Bitwarden Flatpak removed (user will use the
+  browser extension instead); Homebrew added via the BlueBuild `brew` module;
+  verified in the rebuilt test VM (`brew --version` works after first boot).
 
 ## How the build pipeline works
 
@@ -192,6 +192,13 @@ packages:
 flatpaks:
   install: []        # system Flathub app IDs
   remove: []         # system Flatpak app IDs (uses default-flatpaks@v1)
+brew:                # BlueBuild brew (Homebrew/Linuxbrew) module
+  auto-update: false # systemd brew-update.timer (default true in module)
+  auto-upgrade: false # systemd brew-upgrade.timer (default true in module)
+  brew-analytics: false # set HOMEBREW_NO_ANALYTICS=1
+  nofile-limits: true # raise nofile limits for heavy brew packages
+  # other module options: update-interval, update-wait-after-boot,
+  # upgrade-interval, upgrade-wait-after-boot, direct-pull, installer-commit
 files:
   - source: system   # files/system/** copied to / in image
     destination: /
@@ -204,12 +211,24 @@ systemd:
     enabled: []      # supported by generator if needed
 ```
 
-Generator modules: `files`, `script`, `dnf`, `default-flatpaks@v1`
+Generator modules: `files`, `script`, `dnf`, `brew`, `default-flatpaks@v1`
 (system scope/Flathub), `systemd`, `gschema-overrides`, and `signing` (always,
 installs cosign policy). Note `default-flatpaks@v1` is used because v2 lacks a
 system remove list; system Flatpaks are installed on first boot by
 `system-flatpak-setup.timer` (`OnBootSec=30`) from
 `/usr/share/bluebuild/default-flatpaks/system/install`.
+
+Homebrew (`brew` module): at build time the module installs the Brew tarball
+under `/usr/share/homebrew/` and writes systemd units/tmpfiles/profile
+integration; at first boot `brew-setup.service` extracts it to
+`/var/home/linuxbrew/.linuxbrew` (visible as `/home/linuxbrew/.linuxbrew`)
+owned by UID/GID 1000. `/etc/profile.d/brew.sh` runs `brew shellenv` only for
+interactive non-root shells (to avoid PATH conflicts with system tools).
+`auto-update`/`auto-upgrade` timers are disabled in this image (run
+`brew update && brew upgrade` manually); analytics disabled; `nofile-limits`
+enabled; `zstd` is in packages.install as the module dependency. Verify with
+`/home/linuxbrew/.linuxbrew/bin/brew --version` or a new interactive shell
+`brew --version`.
 
 ## Current image contents / customizations
 
@@ -270,10 +289,13 @@ system remove list; system Flatpaks are installed on first boot by
 - `net.nokyan.Resources` — chosen to replace Mission Center
   (`io.missioncenter.MissionCenter` removed); supports AMD Ryzen AI NPU
   monitoring.
-- `com.bitwarden.desktop`
 - `com.google.Chrome` — official Google Flatpak; replaced the RPM Chrome
   install. `google-chrome-stable` is not installed.
 - `com.mattjakeman.ExtensionManager`
+
+Bitwarden (`com.bitwarden.desktop`) was removed from the image at the user's
+request because the Flatpak was not working well for them; they plan to use
+the Bitwarden browser extension instead. Do not re-add it unless asked.
 
 ### AMD / laptop hardware decision
 
@@ -305,24 +327,14 @@ User laptop: **Ryzen AI 9 365 / Radeon 880M (RDNA 3.5, Strix Point)**.
   `QT_WAYLAND_DECORATION=qadwaitadecorations` in
   `/etc/environment.d/90-theme-sync.conf`, `/etc/profile.d/90-qt-theme.sh`,
   and `/etc/flatpak/overrides/global`.
-- Flatpak light/dark: `theme-sync` writes user Flatpak overrides:
-  - global: `GTK_THEME=Adwaita:dark` (dark) / `GTK_THEME=Adwaita` (light)
-    (GTK's built-in Adwaita variant, works inside sandboxes without
-    `org.gtk.Gtk3theme.*` runtime extensions) and
-    `QT_STYLE_OVERRIDE=Adwaita-Dark`/`Adwaita`;
-  - Bitwarden (`com.bitwarden.desktop`):
-    `DISPLAY_MODE=WAYLAND` (app-specific).
-  Bitwarden's Flatpak wrapper defaults to X11 when both X11/Wayland sockets
-  exist; under X11 Electron's native menu bar stays light even with
-  `GTK_THEME` set. With Wayland + `GTK_THEME=Adwaita:dark`, the menu bar and
-  content follow dark mode (and light mode on next launch). `GTK_THEME` is a
-  launch-time env var, so if you toggle light/dark while Bitwarden is running,
-  the content updates live via portal but the menu bar updates on restart.
-  Note: static files under `/etc/flatpak/overrides/` were not read by Flatpak
-  here; use `flatpak override --user` (as theme-sync does). If Bitwarden ever
-  crashes at startup on Wayland (Electron 39 hardware-acceleration bug
-  mentioned in the Flathub wrapper), remove the Bitwarden `DISPLAY_MODE`
-  override from theme-sync and rebuild.
+- Flatpak light/dark: `theme-sync` writes a user Flatpak override:
+  `GTK_THEME=Adwaita:dark` (dark) / `GTK_THEME=Adwaita` (light) — GTK's
+  built-in Adwaita variant, works inside sandboxes without
+  `org.gtk.Gtk3theme.*` runtime extensions — plus
+  `QT_STYLE_OVERRIDE=Adwaita-Dark`/`Adwaita` for Qt apps. Static files under
+  `/etc/flatpak/overrides/` were not read by Flatpak here; use
+  `flatpak override --user` (as theme-sync does). The Bitwarden-specific
+  `DISPLAY_MODE=WAYLAND` override was removed along with Bitwarden.
 - Enabled GNOME extensions via
   `files/gschema-overrides/zz1-silverblue-hybrid.gschema.override`:
   `background-logo@fedorahosted.org`, `appindicatorsupport@rgcjonas.gmail.com`,
@@ -411,9 +423,11 @@ magick /tmp/opencode/vm.ppm -resize 1024x /tmp/opencode/vm.png
 - Do not use `rpm-ostree install` / `dnf upgrade` on the installed host; bake
   changes into `overlay.yaml` and rebuild.
 - User prefers GNOME apps from the requested list as **RPMs**, not Flatpaks;
-  only Bitwarden, Chrome, Resources, and Extension Manager are intentionally
-  Flatpaks.
+  only Chrome, Resources, and Extension Manager are intentionally Flatpaks.
 - Mission Center was removed in favor of Resources.
+- Bitwarden Flatpak was removed at the user's request (they will use the
+  browser extension); Homebrew was requested and is installed via the
+  BlueBuild `brew` module.
 - Google Chrome is now the Flatpak `com.google.Chrome`, not RPM. Historical
   note: the earlier RPM path used the built-in disabled `google-chrome` repo
   and BlueBuild optfix moved `/opt` files to `/usr/lib/opt`; that is no longer

@@ -49,6 +49,7 @@ def build_recipe(overlay: dict) -> dict:
     base = overlay.get("base") or {}
     packages = overlay.get("packages") or {}
     flatpaks = overlay.get("flatpaks") or {}
+    brew = overlay.get("brew") or None
     files = as_list(overlay.get("files"))
     scripts = as_list(overlay.get("scripts"))
     gschema_overrides = [str(x) for x in as_list(overlay.get("gschema_overrides"))]
@@ -107,6 +108,25 @@ def build_recipe(overlay: dict) -> dict:
         if remove:
             dnf["remove"] = {"packages": remove}
         modules.append(dnf)
+
+    # 3b. Homebrew (BlueBuild brew module)
+    if brew:
+        brew_mod: dict = {"type": "brew"}
+        for key in (
+            "auto-update",
+            "update-interval",
+            "update-wait-after-boot",
+            "auto-upgrade",
+            "upgrade-interval",
+            "upgrade-wait-after-boot",
+            "nofile-limits",
+            "brew-analytics",
+            "direct-pull",
+            "installer-commit",
+        ):
+            if brew.get(key) is not None:
+                brew_mod[key] = brew[key]
+        modules.append(brew_mod)
 
     # 4. System Flatpaks from Flathub (default-flatpaks v1 supports remove)
     if fp_install or fp_remove:
